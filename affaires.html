@@ -35,6 +35,7 @@
   .status { color:var(--muted); font-size:11.5px; }
   .status button { font:inherit; color:var(--muted); background:none; border:1px solid var(--border); border-radius:12px; padding:2px 9px; margin-left:6px; cursor:pointer; }
   .status button:hover { color:var(--accent); border-color:var(--accent-dim); }
+  .status .photo-diff { color:var(--accent); }
   .banner { background:#26150f; border:1px solid var(--negative); padding:10px 12px; margin:0 0 12px; font-size:12px; border-radius:4px; }
   .hidden { display:none !important; }
 
@@ -461,7 +462,8 @@
       name: (a, c) => a.it.n.localeCompare(c.it.n)
     };
     const cmp = by[S.sortOff] || by.perday;
-    return out.sort((a, c) => (a.weak - c.weak) || cmp(a, c));   // les offres sans marge après les autres
+    // prix instable (annonce au min API dont le prix change) puis sans marge : après les autres
+    return out.sort((a, c) => (a.weak - c.weak) || (a.unstable - c.unstable) || cmp(a, c));
   }
 
   // Annonce au min API (pas vue dans le flux) : ses changements de prix d'une photo de l'API à l'autre (book.json
@@ -542,9 +544,27 @@
   }
 
   let LISTS = { offres: [], tp: [], pat: [] }, PLAN = null, PICKED = new Set(), shown = PAGE;
+  // Offres avant la dernière photo de l'API : à chaque nouvelle photo, on dit ce qu'elle a changé (offres retirées,
+  // prix d'achat changé, nouvelles offres), pour voir que le prix le plus bas a bien été revérifié.
+  let LAST_PHOTO = null, PHOTO_DIFF = null;
+  const offerSig = r => r.lot.units.map(u => Math.round(u.p * 100)).join(",");
   function recompute() {
     if (!BOOK || !CAT) { renderStatus(); return; }
     LISTS = { offres: computeOffers(), tp: computeTp(), pat: computePat() };
+    // filtres changés depuis : nouvelle référence, sans comparaison (le changement viendrait des filtres, pas de la photo)
+    const fsig = JSON.stringify([S.budget, S.minEur, S.minPct, S.horizon, S.minLam, S.priceMin, S.priceMax, S.unknown, S.type, S.cat,
+      S.search, S.onlyNew, S.showAll]);
+    const cur = new Map(LISTS.offres.filter(r => !r.weak).map(r => [r.key, offerSig(r)]));
+    if (!LAST_PHOTO || LAST_PHOTO.fsig !== fsig) {
+      LAST_PHOTO = { t: BOOK.rest_t0, offers: cur, fsig };
+      PHOTO_DIFF = null;
+    } else if (BOOK.rest_t0 > LAST_PHOTO.t) {
+      let gone = 0, moved = 0, added = 0;
+      for (const [k, sig] of LAST_PHOTO.offers) { if (!cur.has(k)) gone++; else if (cur.get(k) !== sig) moved++; }
+      for (const k of cur.keys()) if (!LAST_PHOTO.offers.has(k)) added++;
+      PHOTO_DIFF = { t: BOOK.rest_t0, gone, moved, added };
+      LAST_PHOTO = { t: BOOK.rest_t0, offers: cur, fsig };
+    }
     PLAN = planOf(LISTS.offres);
     PICKED = new Set(PLAN ? PLAN.pick.map(r => r.key) : []);
     render();
@@ -604,7 +624,14 @@
     else {
       const now = Date.now();
       st.append("Carnet de " + hhmm(BOOK.generated) + " · flux il y a " + Math.max(0, Math.round((now - BOOK.feed_last_event) / 60000))
-        + " min · photo API " + hhmm(BOOK.rest_t0));
+        + " min · photo API " + hhmm(BOOK.rest_t0) + " (revérifiée toutes les 5 min)");
+      if (PHOTO_DIFF && PHOTO_DIFF.t === BOOK.rest_t0 && (PHOTO_DIFF.gone || PHOTO_DIFF.moved || PHOTO_DIFF.added)) {
+        const d = PHOTO_DIFF, parts = [];
+        if (d.gone) parts.push(d.gone + " offre" + (d.gone > 1 ? "s" : "") + " retirée" + (d.gone > 1 ? "s" : ""));
+        if (d.moved) parts.push(d.moved + " prix d'achat changé" + (d.moved > 1 ? "s" : ""));
+        if (d.added) parts.push(d.added + " nouvelle" + (d.added > 1 ? "s" : ""));
+        st.appendChild(el("span", "photo-diff", " · photo de " + hhmm(d.t) + " : " + parts.join(", ")));
+      }
       const prob = feedProblem(BOOK, now), banner = $("banner");
       banner.classList.toggle("hidden", !prob);
       if (prob) banner.textContent = "⚠ " + prob.what + " depuis " + hhmm(prob.since)
@@ -1119,6 +1146,19 @@
       tipTimer = setTimeout(() => tip.classList.remove("show"), 6000);
     });
   }
+
+  // Nouvelle photo de l'API (toutes les 5 min) : le prix le plus bas de chaque skin y est revérifié (une annonce au
+  // min dont le vendeur a remonté son prix change de prix ou disparaît). photo.json (quelques octets, écrit par book.py
+  // avec le carnet) est relu toutes les 30 s ; le carnet est rechargé dès qu'il vient d'une photo plus récente, sans
+  // attendre le rechargement des 3 min (demande du 02/12/2026).
+  async function checkPhoto() {
+    if (!BOOK || loading || document.visibilityState !== "visible") return;
+    try {
+      const p = await fetchJson("photo.json");
+      if (p && p.rest_t0 > BOOK.rest_t0) load();
+    } catch (e) { /* pas de photo.json : rechargement toutes les 3 min seulement */ }
+  }
+  setInterval(checkPhoto, 30e3);
 
   syncControls();
   render();
