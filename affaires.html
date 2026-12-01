@@ -35,6 +35,26 @@
   .status { color:var(--muted); font-size:11.5px; }
   .status button { font:inherit; color:var(--muted); background:none; border:1px solid var(--border); border-radius:12px; padding:2px 9px; margin-left:6px; cursor:pointer; }
   .status button:hover { color:var(--accent); border-color:var(--accent-dim); }
+  .status .photo-diff { color:var(--accent); }
+  .next-photo { display:inline-flex; align-items:center; gap:6px; margin-top:6px; font-size:12px; color:var(--text);
+    background:var(--surface); border:1px solid var(--border); border-radius:14px; padding:3px 10px; }
+  .next-photo .bar { width:54px; height:4px; background:var(--border); border-radius:2px; overflow:hidden; }
+  .next-photo .bar i { display:block; height:100%; background:var(--accent); }
+  .next-photo.late { color:var(--accent); border-color:var(--accent-dim); }
+  /* Ligne float + seuil sous les cases d'une carte */
+  .c-extra { display:flex; flex-direction:column; gap:6px; }
+  .float-row { display:grid; grid-template-columns:auto minmax(0, 1fr) auto; gap:4px 10px; align-items:center; font-size:12px; }
+  .float-row .l, .be .l { color:var(--muted); font-size:11px; text-transform:uppercase; letter-spacing:.4px; }
+  .float-row .v { font-weight:600; white-space:nowrap; }
+  .float-row .v small { color:var(--muted); font-weight:400; margin-left:4px; }
+  .fl-bar { position:relative; height:8px; display:flex; border-radius:3px; overflow:visible; }
+  .fl-bar span { height:100%; }
+  .fl-bar span:first-child { border-radius:3px 0 0 3px; } .fl-bar span:last-child { border-radius:0 3px 3px 0; }
+  .fl-bar b { position:absolute; top:-4px; width:2px; height:16px; margin-left:-1px; background:#fff; border-radius:1px; box-shadow:0 0 0 1px rgba(0,0,0,.6); }
+  .be { font-size:12px; color:var(--muted); }
+  .be b { color:var(--text); font-weight:600; }
+  .be .cushion { color:var(--positive); }
+  .be .cushion.thin { color:var(--accent); }
   .banner { background:#26150f; border:1px solid var(--negative); padding:10px 12px; margin:0 0 12px; font-size:12px; border-radius:4px; }
   .hidden { display:none !important; }
 
@@ -181,6 +201,7 @@
     <div>
       <h1>Affaires</h1>
       <div class="status" id="status">Chargement des annonces et des prix…</div>
+      <div class="next-photo hidden" id="nextPhoto" title="Les prix et le min de chaque skin viennent d'une photo de l'API Skinport, prise toutes les 5 min (l'API a quelques minutes de retard sur le site). La page se met à jour toute seule dès que la nouvelle photo est arrivée."></div>
     </div>
   </div>
   <div class="banner hidden" id="banner"></div>
@@ -263,6 +284,11 @@
     <p><b>Annonces pas vues dans le flux</b> : celles mises en vente avant le début de l'enregistrement et jamais modifiées.
     « Ignorées » (défaut) : plus d'offres, mais regarde la page Skinport avant d'acheter (bouton <b>Skinport</b> : annonces
     triées par prix). « Estimées » : on suppose qu'une partie d'entre elles est moins chère que notre revente (prudent).</p>
+    <p><b>Prix changé</b> : l'annonce au min API n'est pas nouvelle, son vendeur a changé son prix (le nombre d'annonces
+    n'a pas bougé sur la photo de l'API, toutes les 5 min) ; le flux ne signale pas ces changements. <b>Prix remonté</b> ou
+    changé plusieurs fois : le prix a pu changer encore depuis la dernière photo, l'offre est exclue de la sélection. Pour une
+    annonce au min API, le bouton Skinport ouvre la page sans aucun filtre name tag (jamais de filtre stickers / charm : il
+    cachait les armes qui en ont).</p>
     <p><span class="warn">⚠ prix peut-être baissé</span> : annonce vue il y a plus de 24 h ; le flux ne signale pas les
     baisses de prix (mesuré du 19 au 27/11 : ~45 % des annonces vendues après 1 à 3 jours l'ont été à un autre prix, presque
     toujours plus bas). <b>Vérifier</b> : demande au VM si les annonces ont été vendues depuis le carnet affiché.</p>
@@ -301,7 +327,7 @@
   const FKEYS = { all: ["priceMin", "priceMax", "type", "cat"],
     offres: ["budget", "minEur", "minPct", "horizon", "minLam", "unknown", "onlyNew", "showAll"],
     tp: ["minEur", "minPct", "z", "tpProb", "maxDays", "tpSell"], pat: ["patFam", "patSt", "patLock"] };
-  const PAGE = 40, MIN_DAYS = 0.25, NEW_MS = 60 * 60e3, ODD_PRICE = 0.5, ODD_ROI = 0.6;
+  const PAGE = 40, MIN_DAYS = 0.25, NEW_MS = 60 * 60e3, ODD_PRICE = 0.5, ODD_ROI = 0.6, FLOOR_MOVES_MS = 3 * 3600e3;
   let S = Object.assign({}, DEFAULTS);
   try { const raw = localStorage.getItem(KEY); if (raw) Object.assign(S, JSON.parse(raw)); } catch (e) {}
   const HASH_TAB = { "#tp": "tp", "#patterns": "pat", "#offres": "offres" };
@@ -330,7 +356,9 @@
   const EXTERIOR_CODE = { "factory new": 2, "minimal wear": 4, "field-tested": 3, "well-worn": 5, "battle-scarred": 1 };
   // Page marché Skinport de l'item, triée par prix croissant (mêmes filtres que la page des prix : usure, StatTrak™,
   // Souvenir, sans stickers/charms/nametag pour les armes, couteaux et gants ; vanilla pour le couteau sans skin).
-  function skinportLink(p, n, lock) {
+  // Pas de filtre stickers / charm (demande du 02/12 : il cachait les armes qui en ont, dont l'AK-47 | Vulcan (MW) à
+  // 211,42 €, la moins chère d'après l'API). Name tag exclu, sauf avec all (annonce au min API : aucun filtre de ce genre).
+  function skinportLink(p, n, lock, all) {
     const l = n.toLowerCase();
     let url = p || "https://skinport.com/market?search=" + encodeURIComponent(n);
     url += (url.includes("?") ? "&" : "?") + "sort=price&order=asc&lock=" + (lock === undefined ? 8 : lock);
@@ -341,7 +369,7 @@
     if (wear !== null || vanilla) {
       if (wear !== null) url += "&exterior=" + wear;
       url += "&stattrak=" + (l.includes("stattrak") ? 1 : 0) + "&souvenir=" + (l.startsWith("souvenir ") ? 1 : 0);
-      url += "&stickers=0&charms=0&nametag=0";
+      if (!all) url += "&nametag=0";
       if (knife) url += "&vanilla=" + (vanilla ? 1 : 0);
     } else if (l.includes("music kit")) {
       url += "&stattrak=" + (l.includes("stattrak") ? 1 : 0);
@@ -443,7 +471,10 @@
       // Vu le 01/12 : un sticker à 0,18 € (ventes à 1,31 €) resté 30 h sans partir, sans doute pas achetable. Ces offres
       // restent affichées, marquées, mais n'entrent pas dans la sélection.
       const odd = !weak && (lot.units[0].p < ODD_PRICE * lot.m || lot.roi > ODD_ROI);
-      out.push({ key, it, b, lot, weak, odd, li, perDay: lot.gain / days, roiDay: lot.roi / days });
+      // Prix instable : annonce au min API dont le vendeur a changé le prix au moins 2 fois en 3 h, ou l'a remonté sur la
+      // dernière photo. Affichée, marquée, mais pas dans la sélection.
+      const fi = floorInfo(b, lot, now), unstable = !!(fi && (fi.edits >= 2 || fi.raised));
+      out.push({ key, it, b, lot, weak, odd, fi, unstable, li, perDay: lot.gain / days, roiDay: lot.roi / days });
     }
     const by = {
       perday: (a, c) => c.perDay - a.perDay, gain: (a, c) => c.lot.gain - a.lot.gain, roi: (a, c) => c.lot.roi - a.lot.roi,
@@ -452,14 +483,36 @@
       name: (a, c) => a.it.n.localeCompare(c.it.n)
     };
     const cmp = by[S.sortOff] || by.perday;
-    return out.sort((a, c) => (a.weak - c.weak) || cmp(a, c));   // les offres sans marge après les autres
+    // prix instable (annonce au min API dont le prix change) puis sans marge : après les autres
+    return out.sort((a, c) => (a.weak - c.weak) || (a.unstable - c.unstable) || cmp(a, c));
+  }
+
+  // Annonce au min API (pas vue dans le flux) : ses changements de prix d'une photo de l'API à l'autre (book.json
+  // min_moves, écrit par book.py : [photo_ms, ancien_c, nouveau_c, variation du nombre d'annonces tradables]).
+  // Même nombre d'annonces = le vendeur a changé son prix (le flux ne le signale pas) : ce n'est pas une nouvelle
+  // annonce, et le prix a pu changer encore depuis la dernière photo (5 min, l'API a quelques minutes de retard).
+  // Demande du 02/12 : une annonce au min API restait affichée alors que son prix avait changé.
+  function floorInfo(b, lot, now) {
+    const u = lot.unknownIncluded ? lot.units.find(x => x.unknown) : null;
+    if (!u) return null;
+    const pc = Math.round(u.p * 100);
+    const mv = (b.min_moves || []).filter(m => now - m[0] < FLOOR_MOVES_MS);
+    if (!mv.length) return null;
+    const last = mv[mv.length - 1], here = Math.abs(last[2] - pc) <= 1;
+    return {
+      edits: mv.filter(m => m[3] === 0).length,
+      fromEdit: here && last[3] === 0,                        // le prix actuel vient d'un changement de prix
+      raised: here && last[3] === 0 && last[2] > last[1],     // et ce changement l'a fait remonter
+      t: last[0], t0: mv[0][0],
+      path: [mv[0][1]].concat(mv.map(m => m[2])).map(c => c / 100)
+    };
   }
 
   // Sélection : les offres qui rapportent le plus par euro et par jour, ajoutées tant qu'elles tiennent dans le budget.
   function planOf(rows) {
     const budget = S.budget || 0;
     if (!(budget > 0)) return null;
-    const cand = rows.filter(r => !r.weak && !r.odd && r.lot.gain > 0 && isFinite(r.lot.Tk)).sort((a, c) => c.roiDay - a.roiDay);
+    const cand = rows.filter(r => !r.weak && !r.odd && !r.unstable && r.lot.gain > 0 && isFinite(r.lot.Tk)).sort((a, c) => c.roiDay - a.roiDay);
     let left = budget;
     const pick = [];
     for (const r of cand) if (r.lot.cost <= left + 1e-9) { pick.push(r); left -= r.lot.cost; }
@@ -512,9 +565,27 @@
   }
 
   let LISTS = { offres: [], tp: [], pat: [] }, PLAN = null, PICKED = new Set(), shown = PAGE;
+  // Offres avant la dernière photo de l'API : à chaque nouvelle photo, on dit ce qu'elle a changé (offres retirées,
+  // prix d'achat changé, nouvelles offres), pour voir que le prix le plus bas a bien été revérifié.
+  let LAST_PHOTO = null, PHOTO_DIFF = null;
+  const offerSig = r => r.lot.units.map(u => Math.round(u.p * 100)).join(",");
   function recompute() {
     if (!BOOK || !CAT) { renderStatus(); return; }
     LISTS = { offres: computeOffers(), tp: computeTp(), pat: computePat() };
+    // filtres changés depuis : nouvelle référence, sans comparaison (le changement viendrait des filtres, pas de la photo)
+    const fsig = JSON.stringify([S.budget, S.minEur, S.minPct, S.horizon, S.minLam, S.priceMin, S.priceMax, S.unknown, S.type, S.cat,
+      S.search, S.onlyNew, S.showAll]);
+    const cur = new Map(LISTS.offres.filter(r => !r.weak).map(r => [r.key, offerSig(r)]));
+    if (!LAST_PHOTO || LAST_PHOTO.fsig !== fsig) {
+      LAST_PHOTO = { t: BOOK.rest_t0, offers: cur, fsig };
+      PHOTO_DIFF = null;
+    } else if (BOOK.rest_t0 > LAST_PHOTO.t) {
+      let gone = 0, moved = 0, added = 0;
+      for (const [k, sig] of LAST_PHOTO.offers) { if (!cur.has(k)) gone++; else if (cur.get(k) !== sig) moved++; }
+      for (const k of cur.keys()) if (!LAST_PHOTO.offers.has(k)) added++;
+      PHOTO_DIFF = { t: BOOK.rest_t0, gone, moved, added };
+      LAST_PHOTO = { t: BOOK.rest_t0, offers: cur, fsig };
+    }
     PLAN = planOf(LISTS.offres);
     PICKED = new Set(PLAN ? PLAN.pick.map(r => r.key) : []);
     render();
@@ -575,6 +646,13 @@
       const now = Date.now();
       st.append("Carnet de " + hhmm(BOOK.generated) + " · flux il y a " + Math.max(0, Math.round((now - BOOK.feed_last_event) / 60000))
         + " min · photo API " + hhmm(BOOK.rest_t0));
+      if (PHOTO_DIFF && PHOTO_DIFF.t === BOOK.rest_t0 && (PHOTO_DIFF.gone || PHOTO_DIFF.moved || PHOTO_DIFF.added)) {
+        const d = PHOTO_DIFF, parts = [];
+        if (d.gone) parts.push(d.gone + " offre" + (d.gone > 1 ? "s" : "") + " retirée" + (d.gone > 1 ? "s" : ""));
+        if (d.moved) parts.push(d.moved + " prix d'achat changé" + (d.moved > 1 ? "s" : ""));
+        if (d.added) parts.push(d.added + " nouvelle" + (d.added > 1 ? "s" : ""));
+        st.appendChild(el("span", "photo-diff", " · photo de " + hhmm(d.t) + " : " + parts.join(", ")));
+      }
       const prob = feedProblem(BOOK, now), banner = $("banner");
       banner.classList.toggle("hidden", !prob);
       if (prob) banner.textContent = "⚠ " + prob.what + " depuis " + hhmm(prob.since)
@@ -602,12 +680,12 @@
     return d;
   }
   function badge(text, cls, title) { const b = el("span", "badge" + (cls ? " " + cls : ""), text); if (title) b.title = title; return b; }
-  function headOf(it, meta, gainV, gainCls, gainSub, extraBadges) {
+  function headOf(it, meta, gainV, gainCls, gainSub, extraBadges, all) {
     const h = el("div", "c-head");
     h.appendChild(thumb(it));
     const mid = el("div");
     const a = el("a", "c-name", it.n);
-    a.href = skinportLink(it.p, it.n, 8); a.target = "_blank"; a.rel = "noopener";
+    a.href = skinportLink(it.p, it.n, 8, all); a.target = "_blank"; a.rel = "noopener";
     a.title = "Ouvrir sur Skinport (annonces triées par prix)";
     mid.appendChild(a);
     mid.appendChild(el("div", "c-meta", meta));
@@ -624,10 +702,11 @@
     h.appendChild(g);
     return h;
   }
-  function actions(it, vf, key) {
+  function actions(it, vf, key, all) {
     const d = el("div", "c-actions");
     const sp = el("a", "btn small primary", "Skinport ↗");
-    sp.href = skinportLink(it.p, it.n, 8); sp.target = "_blank"; sp.rel = "noopener";
+    sp.href = skinportLink(it.p, it.n, 8, all); sp.target = "_blank"; sp.rel = "noopener";
+    if (all) sp.title = "Annonces triées par prix, sans les filtres stickers / charm / name tag : l'annonce au min API peut en avoir";
     d.appendChild(sp);
     const f = el("a", "btn small", "Fiche");
     f.href = ficheUrl(it.n); f.title = "Fiche du skin : prix, ventes vues dans le flux, prix selon le float";
@@ -641,6 +720,56 @@
     return d;
   }
   const EXPANDED = new Set();
+
+  // Usure : zones de Skinport (FN < 0,07 ≤ MW < 0,15 ≤ FT < 0,38 ≤ WW < 0,45 ≤ BS), barre de 0 à 1 comme sur Skinport, un
+  // repère blanc par exemplaire. Annonce au min API : usure inconnue (pas vue dans le flux).
+  const WEAR = [[0.07, "FN", "#4caf50"], [0.15, "MW", "#9ccc65"], [0.38, "FT", "#d6b43f"], [0.45, "WW", "#d9822b"], [1, "BS", "#c9503e"]];
+  const fl4 = f => f.toFixed(4).replace(".", ",");
+  const wearOf = f => (WEAR.find(w => f < w[0]) || WEAR[4])[1];
+  const hasWear = n => / \((Factory New|Minimal Wear|Field-Tested|Well-Worn|Battle-Scarred)\)/.test(n);
+  function floatRow(floats, nUnknown) {
+    const vals = floats.filter(f => typeof f === "number" && isFinite(f)).sort((a, b) => a - b);
+    if (!vals.length && !nUnknown) return null;
+    const row = el("div", "float-row");
+    row.appendChild(el("span", "l", "Float"));
+    const bar = el("div", "fl-bar");
+    let lo = 0;
+    for (const [hi, lab, col] of WEAR) {
+      const seg = el("span");
+      seg.style.width = ((hi - lo) * 100) + "%"; seg.style.background = col; seg.title = lab + " : " + num(lo, 2) + " à " + num(hi, 2);
+      bar.appendChild(seg); lo = hi;
+    }
+    for (const f of vals) { const m = el("b"); m.style.left = (f * 100) + "%"; m.title = fl4(f); bar.appendChild(m); }
+    row.appendChild(bar);
+    const v = el("span", "v", !vals.length ? "inconnu" : vals.length === 1 ? fl4(vals[0]) : fl4(vals[0]) + " → " + fl4(vals[vals.length - 1]));
+    v.appendChild(el("small", "", !vals.length ? "(min API)" : vals.length === 1 ? wearOf(vals[0]) : vals.length + " ex."
+      + (nUnknown ? " + " + nUnknown + " inconnue" + (nUnknown > 1 ? "s" : "") : "")));
+    if (vals.length === 1 && nUnknown) v.lastChild.textContent = wearOf(vals[0]) + " + " + nUnknown + " inconnue" + (nUnknown > 1 ? "s" : "");
+    row.appendChild(v);
+    return row;
+  }
+  // Seuil : prix de revente (par exemplaire) à partir duquel on ne perd rien, commission Skinport déduite (8 %, 6 % à
+  // partir de 1 000 €) ; marge de baisse = de combien la revente visée peut baisser avant de passer sous ce seuil.
+  function breakEven(c) {
+    let r = Math.ceil(c / 0.92 * 100 - 1e-6) / 100;
+    if (r >= 1000) r = Math.max(1000, Math.ceil(c / 0.94 * 100 - 1e-6) / 100);
+    return r;
+  }
+  function beRow(unitCost, resale, perUnit) {
+    const be = breakEven(unitCost), d = el("div", "be");
+    d.appendChild(el("span", "l", "Seuil à +0 € "));
+    d.appendChild(el("b", "", eur(be)));
+    if (perUnit) d.append(" l'unité");
+    if (resale > 0) {
+      const cushion = 1 - be / resale;
+      d.append(" · ");
+      d.appendChild(el("span", "cushion" + (cushion < 0.03 ? " thin" : ""), cushion >= 0
+        ? "la revente visée peut baisser de " + num(cushion * 100, 1) + " %" : "revente visée sous le seuil"));
+    }
+    d.title = "Prix de revente brut à partir duquel la vente rembourse le prix d'achat"
+      + (perUnit ? " (moyen par exemplaire)" : "") + ", commission Skinport déduite (8 %, 6 % à partir de 1 000 €).";
+    return d;
+  }
 
   function wallTxt(lot) {
     return lot.lowered ? "baissée pour partir en " + hz(S.horizon) : lot.capped ? "plafond : haut des ventes"
@@ -658,15 +787,21 @@
     if (r.odd) bs.push(badge("⚠ trop beau ?", "neg", "Prix d'achat bien en dessous des ventes habituelles (prix typique " + eur(lot.m) + ") ou marge de plus de "
       + Math.round(ODD_ROI * 100) + " % : l'annonce est peut-être réservée, déjà retirée, ou d'une autre variante. Vérifie sur Skinport avant d'acheter. "
       + "Exclue de la sélection."));
-    if (r.li.t && now - r.li.t < NEW_MS) bs.push(badge("nouvelle", "pos", "Mise en vente il y a moins d'1 h"));
+    const fi = r.fi;
+    if (fi && fi.fromEdit) bs.push(badge(fi.raised ? "⚠ prix remonté" : "prix changé", fi.raised || r.unstable ? "neg" : "acc",
+      "L'annonce au min API n'est pas nouvelle : son vendeur a changé son prix (le nombre d'annonces n'a pas bougé sur la photo de l'API)."
+      + (r.unstable ? " Prix instable : exclue de la sélection." : "")));
+    else if (r.unstable) bs.push(badge("⚠ prix instable", "neg", "Le vendeur de l'annonce au min API change souvent son prix : exclue de la sélection."));
+    else if (r.li.t && now - r.li.t < NEW_MS) bs.push(badge("nouvelle", "pos", "Mise en vente il y a moins d'1 h"));
     const perDay = isFinite(lot.Tk) && lot.gain > 0 ? " · " + signed(r.perDay).replace("+", "") + "/j" : "";
-    card.appendChild(headOf(it, meta, signed(lot.gain), lot.gain >= 0 ? "pos" : "neg", pct(lot.roi) + perDay, bs));
+    card.appendChild(headOf(it, meta, signed(lot.gain), lot.gain >= 0 ? "pos" : "neg", pct(lot.roi) + perDay, bs, lot.unknownIncluded));
 
     const lo = lot.units[0].p, hi = lot.units[lot.k - 1].p;
     const buy = lot.k === 1 ? eur(lo) : hi > lo ? lot.k + " annonces" : lot.k + " × " + eur(lo);
     const buySub = (lot.k > 1 && hi > lo ? eur(lo) + " → " + eur(hi) + " · " : lot.k > 1 ? "" : "") + "total " + eur(lot.cost);
     const stats = el("div", "c-stats");
-    const when = (r.li.main && r.li.main !== "—" ? "mise en vente " + r.li.main : "") + (lot.unknownIncluded ? (lot.k === 1 ? " · " : "") + "min API" : "");
+    const when = (fi && fi.fromEdit ? "prix changé ≈ " + fmtWhen(fi.t, now) : r.li.main && r.li.main !== "—" ? "mise en vente " + r.li.main : "")
+      + (lot.unknownIncluded ? (lot.k === 1 ? " · " : "") + "min API" : "");
     stats.appendChild(stat("Acheter", buy, lot.k === 1 ? when.replace(/^ · /, "") : buySub + (lot.unknownIncluded ? " · dont min API" : ""),
       "", "Les annonces les moins chères du skin, prix par prix (toutes celles d'un même prix)."
         + (lot.unknownIncluded ? " « min API » : annonce pas vue dans le flux, prix connu par l'API, heure estimée et usure inconnue." : "")));
@@ -678,12 +813,27 @@
     stats.appendChild(stat("Vente", "≈ " + sale, Math.round(lot.pAll * 100) + " % en " + hz(S.horizon), "",
       "Délai estimé pour " + (lot.k > 1 ? "le 1er et le dernier exemplaire" : "vendre") + ", et probabilité que tout parte dans le délai choisi"));
     card.appendChild(stats);
+    const extra = el("div", "c-extra");
+    if (hasWear(it.n)) {
+      const fr = floatRow(lot.units.map(u => u.unknown ? null : u.wear), lot.units.filter(u => u.unknown).length);
+      if (fr) extra.appendChild(fr);
+    }
+    extra.appendChild(beRow(lot.cost / lot.k, lot.R, lot.k > 1));
+    card.appendChild(extra);
 
     const warns = el("div", "warns");
+    if (fi && fi.edits) {
+      const w = el("div", "warn", "⚠ prix le plus bas depuis " + fmtWhen(fi.t0, now) + " : " + (fi.path.length > 6 ? "… → " : "")
+        + fi.path.slice(-6).map(eur).join(" → ") + " (" + fi.edits + " changement" + (fi.edits > 1 ? "s" : "") + " de prix par un vendeur)");
+      w.title = "Prix du min API sur les photos de l'API (toutes les 5 min) : même nombre d'annonces, donc la même annonce dont le prix "
+        + "change. Il a pu changer encore depuis la dernière photo : vérifie sur Skinport (le bouton ouvre la page sans les filtres "
+        + "stickers / charm / name tag, l'annonce peut en avoir).";
+      warns.appendChild(w);
+    }
     const old = lotOld(lot, now);
     if (old) { const w = el("div", "warn", lot.k === 1 ? "⚠ prix peut-être baissé (vu il y a plus de 24 h)" : "⚠ " + old + " sur " + lot.k + " annonces pas revues depuis 24 h"); w.title = STALE_TITLE; warns.appendChild(w); }
     if (warns.childNodes.length) card.appendChild(warns);
-    card.appendChild(actions(it, vf, r.key));
+    card.appendChild(actions(it, vf, r.key, lot.unknownIncluded));
     const line = verifLine(vf);
     if (line) card.appendChild(line);
     if (EXPANDED.has(r.key)) card.appendChild(offerDetail(r, vf));
@@ -771,6 +921,10 @@
     stats.appendChild(stat("Marge de sécurité", "−" + eur(o.margin), num(o.marginPct * 100, 1) + " % · écart brut " + signed(o.gapExp), "",
       "z × volatilité × √(jours d'exposition) : le prix peut bouger pendant la protection"));
     card.appendChild(stats);
+    const extra = el("div", "c-extra");
+    if (hasWear(it.n) && typeof o.wear === "number") { const fr = floatRow([o.wear], 0); if (fr) extra.appendChild(fr); }
+    extra.appendChild(beRow(o.p, o.resale, false));
+    card.appendChild(extra);
     const warns = el("div", "warns");
     warns.appendChild(el("div", "c-meta", "Mise en vente " + li.main + (li.sub ? " · " + li.sub : "") + " · " + t.offers.length + " offre(s) sous le seuil, " + (b.known_tp || 0) + " connues"));
     if (li.stale) { const w = el("div", "warn", "⚠ prix peut-être baissé (vu il y a plus de 24 h)"); w.title = STALE_TITLE; warns.appendChild(w); }
@@ -817,6 +971,9 @@
     stats.appendChild(stat("Revente", "≥ " + eur(c.V), "net " + eur(net(c.V)) + " · " + c.n_comps + " vente(s) comparable(s)", "",
       "Plus basse des ventes comparables vues dans le flux (30 j), ramenée au prix suggéré actuel"));
     card.appendChild(stats);
+    const extra = el("div", "c-extra");
+    extra.appendChild(beRow(c.p, c.V, false));
+    card.appendChild(extra);
     const w = el("div", "warns");
     w.appendChild(el("div", "c-meta", "Vue dans le flux " + fmtWhen(c.t, now) + " · revente sans doute lente : peu d'acheteurs cherchent un pattern précis"));
     if (st.key === "listed" && now - c.t > STALE_MS) { const x = el("div", "warn", "⚠ prix peut-être baissé (vu il y a plus de 24 h)"); x.title = STALE_TITLE; w.appendChild(x); }
@@ -881,7 +1038,7 @@
       for (const r of PLAN.pick.slice(0, 12)) {
         const row = el("div", "plan-row");
         const a = el("a", "", (r.lot.k > 1 ? r.lot.k + " × " : "") + r.it.n);
-        a.href = skinportLink(r.it.p, r.it.n, 8); a.target = "_blank"; a.rel = "noopener";
+        a.href = skinportLink(r.it.p, r.it.n, 8, r.lot.unknownIncluded); a.target = "_blank"; a.rel = "noopener";
         row.appendChild(a);
         row.appendChild(el("span", "m hide-m", eur(r.lot.cost) + " · ≈ " + dur(r.lot.Tk)));
         row.appendChild(el("span", "g", signed(r.lot.gain)));
@@ -1074,6 +1231,44 @@
       tipTimer = setTimeout(() => tip.classList.remove("show"), 6000);
     });
   }
+
+  // Nouvelle photo de l'API (toutes les 5 min) : le prix le plus bas de chaque skin y est revérifié (une annonce au
+  // min dont le vendeur a remonté son prix change de prix ou disparaît). photo.json (quelques octets, écrit par book.py
+  // avec le carnet) est relu toutes les 30 s ; le carnet est rechargé dès qu'il vient d'une photo plus récente, sans
+  // attendre le rechargement des 3 min (demande du 02/12/2026).
+  // photo.json donne aussi l'heure prévue de la prochaine photo dans le carnet (next, book.py : écart et délai médians) :
+  // compte à rebours affiché, et relecture toutes les 8 s à l'approche (toutes les 30 s sinon).
+  let PHOTO = null;
+  const nextPhotoAt = () => PHOTO && PHOTO.next && BOOK && PHOTO.rest_t0 >= BOOK.rest_t0 ? PHOTO.next
+    : BOOK ? BOOK.rest_t0 + 6 * 60e3 : null;
+  async function checkPhoto() {
+    try {
+      if (BOOK && document.visibilityState === "visible") {
+        const p = await fetchJson("photo.json");
+        PHOTO = p;
+        if (p && p.rest_t0 > BOOK.rest_t0 && !loading) load();
+      }
+    } catch (e) { /* pas de photo.json : rechargement toutes les 3 min seulement */ }
+    const n = nextPhotoAt();
+    setTimeout(checkPhoto, n && Date.now() > n - 20e3 ? 8e3 : 30e3);
+  }
+  setTimeout(checkPhoto, 5e3);
+  const mmss = sec => Math.floor(sec / 60) + ":" + String(sec % 60).padStart(2, "0");
+  function tickPhoto() {
+    const box = $("nextPhoto"), n = nextPhotoAt();
+    if (!n || !BOOK) { box.classList.add("hidden"); return; }
+    box.classList.remove("hidden");
+    const left = Math.round((n - Date.now()) / 1000), cad = (PHOTO && PHOTO.cadence_s) || 300;
+    box.classList.toggle("late", left <= 0);
+    box.innerHTML = "";
+    box.append(left > 0 ? "⟳ prix mis à jour dans " + mmss(left)
+      : "⟳ nouvelle photo de l'API attendue" + (left < -90 ? " (en retard de " + mmss(-left) + ")" : "…"));
+    const bar = el("span", "bar"), fill = el("i");
+    fill.style.width = Math.max(0, Math.min(100, 100 * (1 - left / cad))) + "%";
+    bar.appendChild(fill);
+    box.appendChild(bar);
+  }
+  setInterval(tickPhoto, 1000);
 
   syncControls();
   render();

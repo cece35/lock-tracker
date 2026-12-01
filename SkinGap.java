@@ -1808,7 +1808,7 @@ function skinportLink(p, n, lock) {
   if (wear !== null || vanilla) {
     if (wear !== null) url += "&exterior=" + wear;
     url += "&stattrak=" + (l.includes("stattrak") ? 1 : 0) + "&souvenir=" + (l.startsWith("souvenir ") ? 1 : 0);
-    url += "&stickers=0&charms=0&nametag=0";
+    url += "&nametag=0";   // pas de filtre stickers / charm : il cachait les armes qui en ont (02/12)
     if (knife) url += "&vanilla=" + (vanilla ? 1 : 0);
   } else if (l.includes("music kit")) {
     url += "&stattrak=" + (l.includes("stattrak") ? 1 : 0);
