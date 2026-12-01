@@ -1,0 +1,1090 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<title>Affaires · skingap</title>
+<!--
+  Page « Affaires » (demande du 01/12/2026) : fusion de la page des prix (skingap.html) et de la page annonces
+  (annonces.html) en une seule liste des bonnes affaires à acheter, pensée pour un petit capital (budget réglable,
+  500 € par défaut) : chaque offre est un achat concret (les annonces les moins chères d'un skin, vues dans le flux ou
+  au min de l'API) avec sa revente visée, son gain net, sa vitesse de vente et le gain par jour d'argent immobilisé,
+  qui fait remonter aussi les skins plus chers qui se vendent bien. Le bloc « Sélection » choisit les offres qui
+  rentabilisent le mieux le budget.
+  Fichier statique, sans données ni secret, servi sous le chemin secret du site (static/), comme skingap.html :
+  - skins-lite.json (SkinGap.java : les champs du catalogue utiles ici, sans images ; repli sur skins.json) ;
+  - book.json (carnet d'annonces du VM, book.py), patterns.json (patterns.py), mes-annonces.json (mes annonces) ;
+  - ../api/verifier (bouton « vérifier »), ../img?n= (vignettes),
+    ../site.js (barre de navigation commune), ../calc.js (calculatrice) : TradeLockServer.
+  Le calcul des lots, des offres trade-protect et des patterns est celui de annonces-core.js (tests : annonces-test.js).
+-->
+<style>
+  @import url('https://cdnjs.cloudflare.com/ajax/libs/ibm-plex/6.0.0/css/ibm-plex-mono.min.css');
+  :root {
+    --bg: #0e0d0b; --surface: #17150f; --surface2: #1d1a13; --border: #2c281f; --text: #ece7dc;
+    --muted: #8f897a; --accent: #c98a2c; --accent-dim: #8a642a;
+    --positive: #8caa7e; --negative: #b3705c;
+  }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font-family:'IBM Plex Mono', ui-monospace, monospace; font-size:13px;
+    line-height:1.45; font-variant-numeric: tabular-nums; }
+  a { color:inherit; }
+  .wrap { max-width:1280px; margin:0 auto; padding:18px 16px 40px; }
+  .page-head { display:flex; align-items:flex-end; justify-content:space-between; gap:10px 16px; flex-wrap:wrap; margin-bottom:12px; }
+  h1 { font-size:20px; font-weight:600; margin:0; }
+  .status { color:var(--muted); font-size:11.5px; }
+  .status button { font:inherit; color:var(--muted); background:none; border:1px solid var(--border); border-radius:12px; padding:2px 9px; margin-left:6px; cursor:pointer; }
+  .status button:hover { color:var(--accent); border-color:var(--accent-dim); }
+  .banner { background:#26150f; border:1px solid var(--negative); padding:10px 12px; margin:0 0 12px; font-size:12px; border-radius:4px; }
+  .hidden { display:none !important; }
+
+  /* Onglets */
+  .tabs { display:flex; gap:6px; margin-bottom:10px; overflow-x:auto; scrollbar-width:none; }
+  .tabs::-webkit-scrollbar { display:none; }
+  .tabs button { flex:0 0 auto; font:inherit; font-size:13px; color:var(--muted); background:var(--surface); border:1px solid var(--border);
+    border-radius:16px; padding:7px 14px; cursor:pointer; white-space:nowrap; }
+  .tabs button .n { opacity:.75; margin-left:4px; }
+  .tabs button.on { color:#12100b; background:var(--accent); border-color:var(--accent); font-weight:600; }
+
+  /* Barre de recherche, filtres, tri */
+  .toolbar { display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-bottom:8px; }
+  .search { position:relative; flex:1 1 220px; min-width:0; display:flex; }
+  .search input { flex:1; min-width:0; padding-right:30px; }
+  .search .clear { position:absolute; right:6px; top:50%; transform:translateY(-50%); color:var(--muted); cursor:pointer; padding:4px 6px; display:none; }
+  .search .clear.show { display:block; }
+  input[type=text], input[type=search], input[type=number], select {
+    background:var(--surface); border:1px solid var(--border); color:var(--text); font:inherit; font-size:13px; padding:8px 10px; border-radius:4px; }
+  input:focus, select:focus { outline:none; border-color:var(--accent-dim); }
+  .btn { font:inherit; font-size:12.5px; color:var(--text); background:var(--surface); border:1px solid var(--border); border-radius:4px;
+    padding:8px 12px; cursor:pointer; white-space:nowrap; text-decoration:none; display:inline-flex; align-items:center; gap:6px; }
+  .btn:hover { border-color:var(--accent-dim); color:var(--accent); }
+  .btn.primary { background:var(--accent); color:#12100b; border-color:var(--accent); font-weight:600; }
+  .btn.primary:hover { background:#d9a046; color:#12100b; }
+  .btn.small { font-size:11.5px; padding:5px 9px; }
+  .btn:disabled { opacity:.6; cursor:wait; }
+  .sortsel { flex:0 1 auto; max-width:100%; }
+  .chips { display:flex; flex-wrap:wrap; gap:6px; margin-bottom:10px; }
+  .chip { font-size:11.5px; color:var(--muted); border:1px solid var(--border); border-radius:12px; padding:2px 9px; background:var(--surface); cursor:pointer; }
+  .chip b { color:var(--text); font-weight:500; }
+  .chip:hover { border-color:var(--accent-dim); }
+
+  .filters { background:var(--surface); border:1px solid var(--border); border-radius:6px; padding:12px; margin-bottom:12px;
+    display:grid; grid-template-columns:repeat(auto-fill, minmax(230px, 1fr)); gap:12px 16px; }
+  .f { display:flex; flex-direction:column; gap:5px; min-width:0; }
+  .f > label, .f > .lbl { color:var(--muted); font-size:11.5px; }
+  .f .row { display:flex; gap:6px; align-items:center; }
+  .f .row input { width:100%; min-width:0; }
+  .f .row span { color:var(--muted); font-size:12px; }
+  .f.check { flex-direction:row; align-items:center; gap:8px; color:var(--text); font-size:12.5px; cursor:pointer; }
+  .f.check input { width:18px; height:18px; accent-color:var(--accent); margin:0; }
+  .seg { display:inline-flex; border:1px solid var(--border); border-radius:4px; overflow:hidden; align-self:flex-start; }
+  .seg button { font:inherit; font-size:12.5px; color:var(--muted); background:transparent; border:none; border-right:1px solid var(--border); padding:7px 12px; cursor:pointer; }
+  .seg button:last-child { border-right:none; }
+  .seg button.on { background:var(--accent); color:#12100b; }
+  .filters .actions { grid-column:1 / -1; display:flex; gap:8px; justify-content:flex-end; }
+  .fhelp { grid-column:1 / -1; color:var(--muted); font-size:11px; margin-top:-4px; }
+
+  /* Sélection pour le budget */
+  .plan { background:linear-gradient(180deg, #211b10, var(--surface)); border:1px solid var(--accent-dim); border-radius:6px; padding:12px 14px; margin-bottom:14px; }
+  .plan-head { display:flex; gap:8px 18px; align-items:baseline; flex-wrap:wrap; cursor:pointer; }
+  .plan-title { font-weight:600; color:var(--accent); }
+  .plan-kpis { display:flex; gap:8px 18px; flex-wrap:wrap; color:var(--muted); font-size:12px; }
+  .plan-kpis b { color:var(--text); font-weight:600; font-size:13.5px; }
+  .plan-kpis b.pos { color:var(--positive); }
+  .plan-list { margin-top:10px; display:grid; gap:6px; }
+  .plan-row { display:grid; grid-template-columns:minmax(0, 1fr) auto auto; gap:4px 12px; align-items:baseline; font-size:12px; padding:5px 0; border-top:1px dashed var(--border); }
+  .plan-row a { color:var(--text); text-decoration:none; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .plan-row a:hover { color:var(--accent); }
+  .plan-row .m { color:var(--muted); white-space:nowrap; }
+  .plan-row .g { color:var(--positive); font-weight:600; white-space:nowrap; text-align:right; }
+  .plan-note { color:var(--muted); font-size:11px; margin-top:8px; }
+  .plan-toggle { color:var(--accent); font-size:11.5px; }
+
+  .count { color:var(--muted); font-size:12px; margin:4px 0 10px; }
+
+  /* Cartes */
+  .cards { display:grid; grid-template-columns:repeat(auto-fill, minmax(380px, 1fr)); gap:12px; }
+  .card { background:var(--surface); border:1px solid var(--border); border-radius:6px; padding:12px; display:flex; flex-direction:column; gap:10px; min-width:0; }
+  .card.pick { border-color:var(--accent-dim); box-shadow:inset 3px 0 0 var(--accent); }
+  .card.weak { opacity:.72; }
+  .c-head { display:grid; grid-template-columns:52px minmax(0, 1fr) auto; gap:10px; align-items:start; }
+  .thumb { width:52px; height:39px; object-fit:contain; background:var(--bg); border-radius:4px; }
+  .thumb.none { visibility:hidden; }
+  .c-name { color:var(--text); text-decoration:none; font-weight:600; font-size:13.5px; line-height:1.3; word-break:break-word; }
+  .c-name:hover { color:var(--accent); }
+  .c-meta { color:var(--muted); font-size:11.5px; margin-top:3px; }
+  .badges { display:flex; flex-wrap:wrap; gap:5px; margin-top:5px; }
+  .badge { font-size:10.5px; border:1px solid var(--border); border-radius:10px; padding:1px 7px; color:var(--muted); white-space:nowrap; }
+  .badge.acc { color:var(--accent); border-color:var(--accent-dim); }
+  .badge.pos { color:var(--positive); border-color:#4d5e45; }
+  .badge.neg { color:var(--negative); border-color:#6e463a; }
+  .c-gain { text-align:right; white-space:nowrap; }
+  .c-gain .v { font-size:17px; font-weight:700; }
+  .c-gain .s { display:block; color:var(--muted); font-size:11px; }
+  .pos { color:var(--positive); } .neg { color:var(--negative); }
+  .c-stats { display:grid; grid-template-columns:repeat(3, minmax(0, 1fr)); gap:8px; }
+  .st { background:var(--bg); border:1px solid var(--border); border-radius:4px; padding:7px 8px; min-width:0; }
+  .st .l { display:block; color:var(--muted); font-size:10.5px; text-transform:uppercase; letter-spacing:.4px; }
+  .st .v { display:block; font-weight:600; font-size:13px; margin-top:2px; }
+  .st .s { display:block; color:var(--muted); font-size:11px; margin-top:1px; }
+  .warns { display:flex; flex-direction:column; gap:3px; }
+  .warn { color:var(--accent); font-size:11.5px; cursor:help; }
+  .c-actions { display:flex; gap:6px; flex-wrap:wrap; align-items:center; }
+  .c-actions .grow { flex:1; }
+  .verif-res { font-size:11.5px; }
+  .verif-res.ok { color:var(--positive); } .verif-res.bad { color:var(--negative); } .verif-res.part, .verif-res.unk { color:var(--accent); }
+  .detail { border-top:1px dashed var(--border); padding-top:10px; font-size:11.5px; color:var(--muted); }
+  .detail p { margin:0 0 8px; }
+  .detail .tw { overflow-x:auto; }
+  .detail table { border-collapse:collapse; width:100%; }
+  .detail th, .detail td { padding:4px 6px; border-bottom:1px solid var(--border); text-align:right; white-space:nowrap; color:var(--text); }
+  .detail th { color:var(--muted); font-weight:400; }
+  .detail th:first-child, .detail td:first-child { text-align:left; }
+  .detail .sub { display:block; color:var(--muted); font-size:10.5px; }
+  .unk { color:var(--accent); }
+  .empty { background:var(--surface); border:1px dashed var(--border); border-radius:6px; padding:18px; color:var(--muted); line-height:1.6; }
+  .empty b { color:var(--text); font-weight:500; }
+  .empty button { margin-top:8px; }
+  #more { display:block; margin:16px auto 0; }
+  .help { background:var(--surface); border:1px solid var(--border); border-radius:6px; padding:10px 12px; margin-top:22px; color:var(--muted); font-size:12px; line-height:1.6; }
+  .help summary { cursor:pointer; color:var(--text); }
+  .help b { color:var(--text); font-weight:500; }
+  .help p { margin:8px 0 0; }
+  footer { margin-top:18px; color:var(--muted); font-size:11px; }
+  footer a { color:var(--muted); }
+  .tip { display:none; position:fixed; left:10px; right:10px; bottom:calc(12px + var(--site-nav-h, 0px) + env(safe-area-inset-bottom, 0px)); z-index:950;
+    background:var(--surface2); border:1px solid var(--accent-dim); border-radius:6px; padding:10px 12px; font-size:12px; line-height:1.45; box-shadow:0 4px 18px rgba(0,0,0,.55); }
+  .tip.show { display:block; }
+  .loading { color:var(--muted); padding:30px 0; text-align:center; }
+
+  @media (max-width: 759px) {
+    .wrap { padding:12px 12px 24px; }
+    h1 { font-size:18px; }
+    .cards { grid-template-columns:minmax(0, 1fr); }
+    .c-head { grid-template-columns:44px minmax(0, 1fr) auto; gap:8px; }
+    .thumb { width:44px; height:33px; }
+    .sortsel { flex:1 1 100%; }
+    .filters { grid-template-columns:minmax(0, 1fr) minmax(0, 1fr); gap:10px 12px; padding:10px; }
+    .filters .f.wide, .filters .f.check { grid-column:1 / -1; }
+    .filters .seg { display:flex; align-self:stretch; } .filters .seg button { flex:1; }
+    .seg button { padding:7px 10px; }
+    .plan-row { grid-template-columns:minmax(0, 1fr) auto; }
+    .plan-row .m.hide-m { display:none; }
+  }
+  @media (max-width: 380px) { .c-stats { grid-template-columns:minmax(0, 1fr) minmax(0, 1fr); } }
+</style>
+</head>
+<body>
+<script src="../site.js"></script>
+<main class="wrap">
+  <div class="page-head">
+    <div>
+      <h1>Affaires</h1>
+      <div class="status" id="status">Chargement des annonces et des prix…</div>
+    </div>
+  </div>
+  <div class="banner hidden" id="banner"></div>
+
+  <div class="tabs" id="tabs" role="tablist">
+    <button type="button" data-t="offres" role="tab">Offres<span class="n" id="nOffres"></span></button>
+    <button type="button" data-t="tp" role="tab">Trade-protect<span class="n" id="nTp"></span></button>
+    <button type="button" data-t="pat" role="tab">Patterns rares<span class="n" id="nPat"></span></button>
+  </div>
+
+  <div class="toolbar">
+    <div class="search">
+      <input type="search" id="search" placeholder="Chercher un skin…" autocomplete="off" enterkeyhint="search" aria-label="Chercher un skin">
+      <span class="clear" id="searchClear" title="Effacer">✕</span>
+    </div>
+    <button type="button" class="btn" id="filtersBtn" aria-expanded="false">⚙ Filtres</button>
+    <select id="sortSel" class="sortsel" aria-label="Trier"></select>
+  </div>
+  <div class="chips" id="chips"></div>
+
+  <div class="filters hidden" id="filters">
+    <!-- Offres -->
+    <div class="f only-offres"><label for="budget">Budget disponible</label>
+      <div class="row"><input type="number" id="budget" min="0" step="10" inputmode="decimal" placeholder="illimité"><span>€</span></div></div>
+    <div class="f not-pat"><label for="minEur">Gain minimum par offre</label>
+      <div class="row"><input type="number" id="minEur" min="0" step="0.1" inputmode="decimal"><span>€</span></div></div>
+    <div class="f not-pat"><label for="minPct">Marge minimum par annonce</label>
+      <div class="row"><input type="number" id="minPct" min="0" step="0.5" inputmode="decimal"><span>%</span></div></div>
+    <div class="f only-offres wide"><span class="lbl">Revendu en moins de</span>
+      <div class="seg" id="horizon"><button type="button" data-h="24">24 h</button><button type="button" data-h="48">48 h</button><button type="button" data-h="168">7 jours</button></div></div>
+    <div class="f only-offres"><label for="minLam">Ventes par jour (minimum)</label>
+      <div class="row"><input type="number" id="minLam" min="0" step="0.5" inputmode="decimal" placeholder="0"></div></div>
+    <div class="f only-offres wide" title="Annonces tradables que le flux n'a pas vues (mises en vente avant le début de l'enregistrement et jamais modifiées) : ignorées (plus d'offres, à vérifier sur Skinport) ou estimées d'après l'API (prudent : elles passent avant les nôtres à la revente).">
+      <label for="unkSel">Annonces pas vues dans le flux</label>
+      <select id="unkSel"><option value="ignore">ignorées (plus d'offres)</option><option value="estimate">estimées (prudent)</option></select></div>
+    <!-- Trade-protect -->
+    <div class="f only-tp" title="Marge de sécurité = z × volatilité × √(jours restants + 2). 0 = aucune marge, 1 = défaut (~16 % de cas défavorables), 2 = très prudent.">
+      <label for="z">Prudence (z)</label><div class="row"><input type="number" id="z" min="0" max="3" step="0.25" inputmode="decimal"></div></div>
+    <div class="f only-tp"><label for="tpProb">Proba de revente sous 48 h ≥</label>
+      <div class="row"><input type="number" id="tpProb" min="0" max="100" step="5" inputmode="numeric"><span>%</span></div></div>
+    <div class="f only-tp"><label for="maxDays">Protection restante ≤</label>
+      <div class="row"><input type="number" id="maxDays" min="0" max="8" step="0.5" inputmode="decimal"><span>jours</span></div></div>
+    <div class="f only-tp"><label for="tpSell">Revente</label>
+      <select id="tpSell"><option value="after">après la protection</option><option value="now">tout de suite, sous trade-protect</option></select></div>
+    <!-- Patterns -->
+    <div class="f only-pat"><label for="patFamSel">Famille</label>
+      <select id="patFamSel"><option value="">Toutes</option><option value="charm">Charms</option><option value="ht">Heat Treated</option><option value="ch">Case Hardened</option><option value="fade">Fade</option></select></div>
+    <div class="f only-pat"><label for="patStSel">Statut</label>
+      <select id="patStSel"><option value="all">Toutes (7 jours)</option><option value="listed">Encore en vente ?</option><option value="done">Vendues ou disparues</option></select></div>
+    <div class="f only-pat"><label for="patLockSel">Trade lock</label>
+      <select id="patLockSel"><option value="all">Tous</option><option value="none">Sans trade lock</option><option value="lock">Avec trade lock</option></select></div>
+    <!-- Communs -->
+    <div class="f"><span class="lbl">Prix d'une annonce</span>
+      <div class="row"><input type="number" id="priceMin" min="0" step="1" inputmode="decimal" placeholder="min"><span>–</span><input type="number" id="priceMax" min="0" step="1" inputmode="decimal" placeholder="max"><span>€</span></div></div>
+    <div class="f"><label for="typeSel">Type</label>
+      <select id="typeSel"><option value="all">Tous</option><option value="normal">Normal</option><option value="st">StatTrak™</option><option value="souvenir">Souvenir</option></select></div>
+    <div class="f"><label for="catSel">Catégorie</label><select id="catSel"><option value="">Toutes</option></select></div>
+    <label class="f check only-offres"><input type="checkbox" id="onlyNew"> Mises en vente il y a moins d'1 h seulement</label>
+    <label class="f check only-offres"><input type="checkbox" id="showAll"> Montrer aussi les skins sans marge (comme l'ancienne page des prix)</label>
+    <div class="actions"><button type="button" class="btn" id="resetFilters">↺ Réglages par défaut</button><button type="button" class="btn primary" id="closeFilters">OK</button></div>
+  </div>
+
+  <section class="plan hidden" id="plan"></section>
+  <div class="count" id="count"></div>
+  <div class="cards" id="list"><div class="loading">Chargement…</div></div>
+  <button type="button" class="btn hidden" id="more">Afficher plus</button>
+
+  <details class="help" id="help">
+    <summary>Comment lire cette page</summary>
+    <p><b>Une offre</b> = acheter les annonces les moins chères d'un skin (toutes celles d'un même prix) et les revendre
+    <b>1 centime sous l'annonce suivante</b>, sans dépasser le haut des ventes récentes, baissé si besoin pour que tout parte
+    dans le délai choisi. Les annonces viennent du carnet du VM (flux live Skinport enregistré par le téléphone) ; la moins
+    chère est toujours connue en prix grâce à l'API (« min API, pas vue » : on ne connaît ni son heure exacte ni son usure).</p>
+    <p><b>Gain</b> = revente nette (commission Skinport de 8 %, 6 % à partir de 1 000 €) − prix d'achat, pour toute l'offre.
+    <b>€/jour</b> = gain ÷ temps pour tout revendre (au moins 6 h) : ce que l'offre rapporte par jour d'argent immobilisé.
+    Tri par défaut : les skins chers qui se vendent vite remontent autant que les petites affaires.</p>
+    <p><b>Vente</b> = délai estimé pour le 1er et le dernier exemplaire (activité selon l'heure : calme la nuit, pic le soir),
+    et probabilité que tout parte dans le délai. <b>Sélection</b> : les offres qui rapportent le plus par euro et par jour,
+    jusqu'au budget.</p>
+    <p><b>Annonces pas vues dans le flux</b> : celles mises en vente avant le début de l'enregistrement et jamais modifiées.
+    « Ignorées » (défaut) : plus d'offres, mais regarde la page Skinport avant d'acheter (bouton <b>Skinport</b> : annonces
+    triées par prix). « Estimées » : on suppose qu'une partie d'entre elles est moins chère que notre revente (prudent).</p>
+    <p><span class="warn">⚠ prix peut-être baissé</span> : annonce vue il y a plus de 24 h ; le flux ne signale pas les
+    baisses de prix (mesuré du 19 au 27/11 : ~45 % des annonces vendues après 1 à 3 jours l'ont été à un autre prix, presque
+    toujours plus bas). <b>Vérifier</b> : demande au VM si les annonces ont été vendues depuis le carnet affiché.</p>
+    <p><b>Trade-protect</b> : offres achetables tout de suite, livrées à la fin de leur protection ; gain affiché après une
+    marge de sécurité (z × volatilité × √(jours + 2)). <b>Patterns rares</b> : exemplaires dont le # (template, % de bleu,
+    % de fade) se vend cher, mis en vente au prix d'un exemplaire ordinaire.</p>
+  </details>
+  <footer>Carnet rechargé toutes les 3 min (prix : toutes les 10 min). Ancienne page :
+    <a href="skingap.html">tableau complet des prix</a>.</footer>
+</main>
+
+<script src="annonces-core.js"></script>
+<script>
+"use strict";
+(function () {
+  const A = AnnoncesCore;
+  const { net, catOf, itemType, isPatternItem, bestLot, tpOffers, buildClock, feedProblem, lotListedInfo, lotOld, listedInfo,
+    fmtWhen, STALE_MS, STALE_TITLE, verifRequest, verifText, verifUnitTxt, patStatusOf, patLocked, patLockOk, fmtPatX,
+    PAT_FAMILY_LABEL, durTxt } = A;
+
+  // ---------------------------------------------------------------- réglages
+  const KEY = "skingap_affaires_v1";
+  const DEFAULTS = { tab: "offres", budget: 500, minEur: 0.5, minPct: 3, horizon: 48, minLam: null, priceMin: null, priceMax: null,
+    unknown: "ignore", type: "all", cat: "", search: "", onlyNew: false, showAll: false, sortOff: "perday",
+    z: 1, maxDays: 8, tpProb: 50, tpSell: "after", sortTp: "gap", patFam: "", patSt: "all", patLock: "all", sortPat: "recent",
+    planOpen: null };    // liste de la sélection dépliée ; null = dépliée sur PC, repliée sur téléphone
+  const SORTS = {
+    offres: [["perday", "€ par jour (vitesse de gain)"], ["gain", "Gain total"], ["roi", "Rentabilité %"],
+      ["roiday", "Rentabilité par jour"], ["fast", "Vente la plus rapide"], ["recent", "Plus récentes"], ["lam", "Ventes par jour"],
+      ["cost", "Coût (bas → haut)"], ["name", "Nom (A-Z)"]],
+    tp: [["gap", "Gain après marge"], ["roiday", "Rentabilité par jour"], ["days", "Protection restante (courte d'abord)"],
+      ["price", "Prix (bas → haut)"], ["recent", "Plus récentes"], ["name", "Nom (A-Z)"]],
+    pat: [["recent", "Plus récentes"], ["gain", "Gain net"], ["roi", "Gain %"], ["price", "Prix (bas → haut)"], ["name", "Nom (A-Z)"]]
+  };
+  const SORT_KEY = { offres: "sortOff", tp: "sortTp", pat: "sortPat" };
+  const FKEYS = { all: ["priceMin", "priceMax", "type", "cat"],
+    offres: ["budget", "minEur", "minPct", "horizon", "minLam", "unknown", "onlyNew", "showAll"],
+    tp: ["minEur", "minPct", "z", "tpProb", "maxDays", "tpSell"], pat: ["patFam", "patSt", "patLock"] };
+  const PAGE = 40, MIN_DAYS = 0.25, NEW_MS = 60 * 60e3, ODD_PRICE = 0.5, ODD_ROI = 0.6;
+  let S = Object.assign({}, DEFAULTS);
+  try { const raw = localStorage.getItem(KEY); if (raw) Object.assign(S, JSON.parse(raw)); } catch (e) {}
+  const HASH_TAB = { "#tp": "tp", "#patterns": "pat", "#offres": "offres" };
+  if (HASH_TAB[location.hash]) S.tab = HASH_TAB[location.hash];
+  if (!SORTS[S.tab]) S.tab = DEFAULTS.tab;
+  function save() { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) {} }
+
+  // ---------------------------------------------------------------- outils
+  const $ = id => document.getElementById(id);
+  const NF = new Intl.NumberFormat("fr-FR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const eur = x => NF.format(x) + " €";
+  const signed = x => (x >= 0 ? "+" : "−") + NF.format(Math.abs(x)) + " €";
+  const pct = x => (x >= 0 ? "+" : "−") + Math.abs(x * 100).toLocaleString("fr-FR", { maximumFractionDigits: Math.abs(x) < 0.1 ? 1 : 0 }) + " %";
+  const num = (x, d) => x.toLocaleString("fr-FR", { maximumFractionDigits: d === undefined ? 1 : d });
+  const hhmm = ms => new Date(ms).toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
+  const hz = h => h >= 72 ? Math.round(h / 24) + " jours" : h + " h";
+  function dur(h) {
+    if (!isFinite(h)) return "> 2 sem.";
+    if (h < 1) return Math.max(1, Math.round(h * 60)) + " min";
+    if (h < 48) return (h < 10 ? num(h, 1) : Math.round(h)) + " h";
+    const r = Math.round(h);
+    return Math.floor(r / 24) + " j " + (r % 24 ? r % 24 + " h" : "");
+  }
+  function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined && text !== null) e.textContent = text; return e; }
+  const numOrNull = v => (v === "" || v === null || v === undefined || isNaN(Number(v))) ? null : Number(v);
+  const EXTERIOR_CODE = { "factory new": 2, "minimal wear": 4, "field-tested": 3, "well-worn": 5, "battle-scarred": 1 };
+  // Page marché Skinport de l'item, triée par prix croissant (mêmes filtres que la page des prix : usure, StatTrak™,
+  // Souvenir, sans stickers/charms/nametag pour les armes, couteaux et gants ; vanilla pour le couteau sans skin).
+  function skinportLink(p, n, lock) {
+    const l = n.toLowerCase();
+    let url = p || "https://skinport.com/market?search=" + encodeURIComponent(n);
+    url += (url.includes("?") ? "&" : "?") + "sort=price&order=asc&lock=" + (lock === undefined ? 8 : lock);
+    let wear = null;
+    for (const [label, code] of Object.entries(EXTERIOR_CODE)) if (l.includes("(" + label + ")")) { wear = code; break; }
+    const knife = n.startsWith("★") && !l.includes("gloves") && !l.includes("wraps");
+    const vanilla = knife && !n.includes("|");
+    if (wear !== null || vanilla) {
+      if (wear !== null) url += "&exterior=" + wear;
+      url += "&stattrak=" + (l.includes("stattrak") ? 1 : 0) + "&souvenir=" + (l.startsWith("souvenir ") ? 1 : 0);
+      url += "&stickers=0&charms=0&nametag=0";
+      if (knife) url += "&vanilla=" + (vanilla ? 1 : 0);
+    } else if (l.includes("music kit")) {
+      url += "&stattrak=" + (l.includes("stattrak") ? 1 : 0);
+    }
+    return url;
+  }
+  const ficheUrl = n => "../skin?name=" + encodeURIComponent(n);
+  const imgUrl = n => "../img?n=" + encodeURIComponent(n);
+  const typeLabel = n => ({ st: "StatTrak™", souvenir: "Souvenir" })[itemType(n)] || "";
+  const CAT_FR = { Rifle: "Fusil", Pistol: "Pistolet", SMG: "Pistolet-mitrailleur", Knife: "Couteau", Heavy: "Arme lourde", Gloves: "Gants",
+    Sticker: "Sticker", Graffiti: "Graffiti", Charm: "Charm", Container: "Caisse", "Music Kit": "Music kit", Patch: "Patch", Agent: "Agent",
+    Equipment: "Équipement", Collectible: "Objet de collection", Pass: "Pass", Key: "Clé", Gift: "Cadeau", Tag: "Name tag", Tool: "Outil", Autre: "Autre" };
+  const catFr = it => { const c = catOf(it); return CAT_FR[c] || c; };
+
+  // ---------------------------------------------------------------- données
+  let CAT = null, CAT_T = 0, BY_NAME = new Map(), BOOK = null, CLOCK = null, CLOCK_T = 0, PAT = null, PAT_ERR = null;
+  let MINE = new Map(), loading = false, dataErr = null;
+  async function fetchJson(url) {
+    const r = await fetch(url, { cache: "no-store" });
+    if (!r.ok) throw new Error(url + " : HTTP " + r.status);
+    return r.json();
+  }
+  // Catalogue des prix : skins-lite.json (colonnes f, lignes rows), sinon skins.json complet.
+  async function loadCatalog() {
+    try {
+      const d = await fetchJson("skins-lite.json");
+      const f = d.f;
+      return d.rows.map(row => { const o = {}; for (let i = 0; i < f.length; i++) if (row[i] !== null) o[f[i]] = row[i]; return o; });
+    } catch (e) {
+      return fetchJson("skins.json");
+    }
+  }
+  async function load() {
+    if (loading) return;
+    loading = true;
+    try {
+      const needCat = !CAT || Date.now() - CAT_T > 10 * 60e3;
+      const side = [
+        fetchJson("patterns.json").then(d => { PAT = d; PAT_ERR = null; }, e => { PAT_ERR = e.message; }),
+        fetchJson("mes-annonces.json").then(d => {
+          const m = new Map();
+          for (const r of d.listings || []) { const e = m.get(r.k) || { n: 0, p: [] }; e.n++; e.p.push(r.p / 100); m.set(r.k, e); }
+          MINE = m;
+        }, () => {})
+      ];
+      const [cat, book] = await Promise.all([needCat ? loadCatalog() : null, fetchJson("book.json")]);
+      await Promise.all(side);
+      if (cat) {
+        CAT = cat; CAT_T = Date.now(); BY_NAME = new Map(cat.map(it => [it.n, it]));
+        const cats = [...new Set(cat.map(catOf))].sort((a, b) => (CAT_FR[a] || a).localeCompare(CAT_FR[b] || b, "fr"));
+        const sel = $("catSel");
+        sel.innerHTML = "";
+        sel.appendChild(Object.assign(el("option", "", "Toutes"), { value: "" }));
+        for (const c of cats) sel.appendChild(Object.assign(el("option", "", CAT_FR[c] || c), { value: c }));
+        sel.value = cats.includes(S.cat) ? S.cat : "";
+      }
+      BOOK = book;
+      if (!CLOCK || Date.now() - CLOCK_T > 10 * 60e3) { CLOCK = buildClock(BOOK.hour_profile_utc, Date.now()); CLOCK_T = Date.now(); }
+      dataErr = null;
+      recompute();
+    } catch (e) {
+      dataErr = e.message;
+      renderStatus();
+    } finally {
+      loading = false;
+      renderStatus();
+    }
+  }
+
+  // ---------------------------------------------------------------- calcul
+  function passCommon(it) {
+    if (S.search) { const q = S.search.toLowerCase().trim(); if (q && !it.n.toLowerCase().includes(q)) return false; }
+    if (S.type !== "all" && itemType(it.n) !== S.type) return false;
+    if (S.cat && catOf(it) !== S.cat) return false;
+    return true;
+  }
+  const priceOk = (lo, hi) => !(S.priceMin !== null && lo < S.priceMin - 1e-9) && !(S.priceMax !== null && hi > S.priceMax + 1e-9);
+
+  function computeOffers() {
+    const ctx = { minEur: S.minEur || 0, minPct: S.minPct || 0, horizonH: S.horizon, budget: S.budget || 0,
+      hc: BOOK.stats_hours_covered || 0, clock: CLOCK, unknown: S.unknown };
+    const loose = Object.assign({}, ctx, { firstLevel: true, anyMargin: true, keepSlow: true });
+    const now = Date.now(), out = [];
+    for (const key in BOOK.items) {
+      const b = BOOK.items[key];
+      if (!(b.known_t > 0) && !(b.api_floor_t > 0)) continue;      // aucune annonce tradable connue, même au min API
+      if (isPatternItem(key)) continue;
+      const it = BY_NAME.get(key);
+      if (!it || !passCommon(it)) continue;
+      let lot = bestLot(it, b, ctx), weak = false;
+      if (!lot && S.showAll) { lot = bestLot(it, b, loose); weak = !!lot; }
+      if (!lot) continue;
+      if (!priceOk(lot.units[0].p, lot.units[lot.k - 1].p)) continue;
+      if (S.minLam && lot.lam < S.minLam) continue;
+      const li = lotListedInfo(lot, now);
+      if (S.onlyNew && !(li.t && now - li.t < NEW_MS)) continue;
+      const days = Math.max((isFinite(lot.Tk) ? lot.Tk : 1e6) / 24, MIN_DAYS);
+      // Trop beau pour être vrai : prix d'achat sous la moitié du prix typique des ventes, ou plus de 60 % de marge.
+      // Vu le 01/12 : un sticker à 0,18 € (ventes à 1,31 €) resté 30 h sans partir, sans doute pas achetable. Ces offres
+      // restent affichées, marquées, mais n'entrent pas dans la sélection.
+      const odd = !weak && (lot.units[0].p < ODD_PRICE * lot.m || lot.roi > ODD_ROI);
+      out.push({ key, it, b, lot, weak, odd, li, perDay: lot.gain / days, roiDay: lot.roi / days });
+    }
+    const by = {
+      perday: (a, c) => c.perDay - a.perDay, gain: (a, c) => c.lot.gain - a.lot.gain, roi: (a, c) => c.lot.roi - a.lot.roi,
+      roiday: (a, c) => c.roiDay - a.roiDay, fast: (a, c) => a.lot.Tk - c.lot.Tk, lam: (a, c) => c.lot.lam - a.lot.lam,
+      cost: (a, c) => a.lot.cost - c.lot.cost, recent: (a, c) => (c.li.t || 0) - (a.li.t || 0) || c.perDay - a.perDay,
+      name: (a, c) => a.it.n.localeCompare(c.it.n)
+    };
+    const cmp = by[S.sortOff] || by.perday;
+    return out.sort((a, c) => (a.weak - c.weak) || cmp(a, c));   // les offres sans marge après les autres
+  }
+
+  // Sélection : les offres qui rapportent le plus par euro et par jour, ajoutées tant qu'elles tiennent dans le budget.
+  function planOf(rows) {
+    const budget = S.budget || 0;
+    if (!(budget > 0)) return null;
+    const cand = rows.filter(r => !r.weak && !r.odd && r.lot.gain > 0 && isFinite(r.lot.Tk)).sort((a, c) => c.roiDay - a.roiDay);
+    let left = budget;
+    const pick = [];
+    for (const r of cand) if (r.lot.cost <= left + 1e-9) { pick.push(r); left -= r.lot.cost; }
+    if (!pick.length) return { pick, cost: 0, gain: 0, left: budget, budget, cand: cand.length };
+    const cost = budget - left, gain = pick.reduce((a, r) => a + r.lot.gain, 0);
+    return { pick, cost, gain, left, budget, cand: cand.length, roi: gain / cost,
+      tMax: Math.max(...pick.map(r => r.lot.Tk)), perDay: pick.reduce((a, r) => a + r.perDay, 0) };
+  }
+
+  function computeTp() {
+    const ctx = { z: S.z, maxDays: S.maxDays, minProb: (S.tpProb || 0) / 100, minEur: S.minEur || 0, minPct: S.minPct || 0, sell: S.tpSell,
+      ageDays: (Date.now() - BOOK.generated) / 86400e3 };
+    const out = [];
+    for (const key in BOOK.items) {
+      const b = BOOK.items[key];
+      if (!(b.known_tp > 0) || isPatternItem(key)) continue;
+      const it = BY_NAME.get(key);
+      if (!it || !passCommon(it)) continue;
+      const t = tpOffers(it, b, ctx);
+      if (!t || !priceOk(t.best.p, t.best.p)) continue;
+      out.push({ key, it, b, t });
+    }
+    const by = {
+      gap: (a, c) => c.t.best.gap - a.t.best.gap, roiday: (a, c) => c.t.best.roiDay - a.t.best.roiDay,
+      days: (a, c) => a.t.best.d - c.t.best.d, price: (a, c) => a.t.best.p - c.t.best.p,
+      recent: (a, c) => (c.t.best.t || 0) - (a.t.best.t || 0) || c.t.best.gap - a.t.best.gap,
+      name: (a, c) => a.it.n.localeCompare(c.it.n)
+    };
+    return out.sort(by[S.sortTp] || by.gap);
+  }
+
+  function computePat() {
+    if (!PAT) return [];
+    const now = Date.now(), out = [];
+    for (const c of PAT.cands || []) {
+      const it = BY_NAME.get(c.k) || { n: c.k, p: null };
+      if (!passCommon(it)) continue;
+      if (S.patFam && c.fam !== S.patFam) continue;
+      const st = patStatusOf(c, now);
+      if (S.patSt !== "all" && st.key !== S.patSt) continue;
+      if (!patLockOk(c, S.patLock, now)) continue;
+      if (!priceOk(c.p, c.p)) continue;
+      out.push({ key: c.a + "|" + c.pc, it, c, st });
+    }
+    const by = {
+      recent: (a, b) => b.c.t - a.c.t, gain: (a, b) => b.c.g - a.c.g, roi: (a, b) => b.c.pct - a.c.pct,
+      price: (a, b) => a.c.p - b.c.p, name: (a, b) => a.it.n.localeCompare(b.it.n) || b.c.t - a.c.t
+    };
+    return out.sort(by[S.sortPat] || by.recent);
+  }
+
+  let LISTS = { offres: [], tp: [], pat: [] }, PLAN = null, PICKED = new Set(), shown = PAGE;
+  function recompute() {
+    if (!BOOK || !CAT) { renderStatus(); return; }
+    LISTS = { offres: computeOffers(), tp: computeTp(), pat: computePat() };
+    PLAN = planOf(LISTS.offres);
+    PICKED = new Set(PLAN ? PLAN.pick.map(r => r.key) : []);
+    render();
+  }
+  let recomputeTimer = null;
+  function recomputeSoon() { clearTimeout(recomputeTimer); recomputeTimer = setTimeout(recompute, 220); }
+
+  // ---------------------------------------------------------------- vérification (bouton « vérifier »)
+  const VERIF = new Map();
+  function verifFor(tab, r) {
+    const req = verifRequest(tab === "offres" ? "lots" : tab, r, BOOK, Date.now());
+    return { id: tab + "|" + r.key, req, sig: JSON.stringify([req.k, req.units]) };
+  }
+  function verifState(vf) { const v = VERIF.get(vf.id); return v && v.sig === vf.sig ? v : null; }
+  async function runVerif(vf) {
+    const cur = verifState(vf);
+    if (cur && cur.busy) return;
+    VERIF.set(vf.id, { sig: vf.sig, busy: true, prev: cur && !cur.busy ? cur : null });
+    renderList();
+    let v;
+    try {
+      const r = await fetch("../api/verifier", { method: "POST", cache: "no-store", headers: { "Content-Type": "application/json" }, body: JSON.stringify(vf.req) });
+      const d = await r.json().catch(() => null);
+      if (!r.ok || !d || !Array.isArray(d.units) || d.units.length !== vf.req.units.length) throw new Error(d && d.error ? d.error : "HTTP " + r.status);
+      v = { sig: vf.sig, res: d };
+    } catch (e) {
+      v = { sig: vf.sig, err: "vérification impossible : " + e.message };
+    }
+    VERIF.set(vf.id, v);
+    renderList();
+  }
+  function verifButton(vf) {
+    const cur = verifState(vf), n = vf.req.units.length;
+    const b = el("button", "btn small", cur && cur.busy ? "vérification…" : cur ? "Revérifier" : "Vérifier");
+    b.type = "button";
+    b.disabled = !!(cur && cur.busy);
+    b.title = "Regarder dans le flux du téléphone si " + (n > 1 ? "ces " + n + " annonces ont été vendues" : "l'annonce a été vendue") + " depuis le carnet affiché";
+    b.onclick = () => runVerif(vf);
+    return b;
+  }
+  function verifLine(vf) {
+    let v = verifState(vf);
+    if (v && v.busy) v = v.prev;
+    if (!v) return null;
+    const t = v.err ? { cls: "unk", txt: "⚠ " + v.err, title: "" } : verifText(v.res, vf.req.units, Date.now());
+    const s = el("div", "verif-res " + t.cls, t.txt);
+    if (t.title) s.title = t.title;
+    return s;
+  }
+
+  // ---------------------------------------------------------------- rendu
+  function renderStatus() {
+    const st = $("status");
+    st.innerHTML = "";
+    if (dataErr) { st.append("Impossible de charger les données : " + dataErr + " "); }
+    else if (!BOOK) { st.append("Chargement des annonces et des prix…"); return; }
+    else {
+      const now = Date.now();
+      st.append("Carnet de " + hhmm(BOOK.generated) + " · flux il y a " + Math.max(0, Math.round((now - BOOK.feed_last_event) / 60000))
+        + " min · photo API " + hhmm(BOOK.rest_t0));
+      const prob = feedProblem(BOOK, now), banner = $("banner");
+      banner.classList.toggle("hidden", !prob);
+      if (prob) banner.textContent = "⚠ " + prob.what + " depuis " + hhmm(prob.since)
+        + " : le carnet n'est plus à jour, des annonces affichées ont pu être vendues entre-temps (vérifie sur Skinport avant d'acheter).";
+    }
+    const b = el("button", "", loading ? "…" : "↻ actualiser");
+    b.type = "button"; b.onclick = () => load();
+    st.appendChild(b);
+  }
+
+  function thumb(it) {
+    const img = el("img", "thumb");
+    img.alt = ""; img.loading = "lazy"; img.decoding = "async";
+    img.src = it.i || imgUrl(it.n);
+    img.onerror = () => img.classList.add("none");
+    return img;
+  }
+  function stat(label, value, sub, cls, title) {
+    const d = el("div", "st");
+    d.appendChild(el("span", "l", label));
+    const v = el("span", "v" + (cls ? " " + cls : ""), value);
+    d.appendChild(v);
+    if (sub) d.appendChild(el("span", "s", sub));
+    if (title) d.title = title;
+    return d;
+  }
+  function badge(text, cls, title) { const b = el("span", "badge" + (cls ? " " + cls : ""), text); if (title) b.title = title; return b; }
+  function headOf(it, meta, gainV, gainCls, gainSub, extraBadges) {
+    const h = el("div", "c-head");
+    h.appendChild(thumb(it));
+    const mid = el("div");
+    const a = el("a", "c-name", it.n);
+    a.href = skinportLink(it.p, it.n, 8); a.target = "_blank"; a.rel = "noopener";
+    a.title = "Ouvrir sur Skinport (annonces triées par prix)";
+    mid.appendChild(a);
+    mid.appendChild(el("div", "c-meta", meta));
+    const bs = el("div", "badges");
+    for (const x of extraBadges || []) if (x) bs.appendChild(x);
+    const mine = MINE.get(it.n);
+    if (mine) bs.appendChild(badge("tu en as " + mine.n + " en vente", "", "Tes annonces en vente pour ce skin : " + mine.p.slice(0, 6).map(eur).join(", ")
+      + (mine.p.length > 6 ? "…" : "") + ". En racheter fait concurrence à tes propres annonces."));
+    if (bs.childNodes.length) mid.appendChild(bs);
+    h.appendChild(mid);
+    const g = el("div", "c-gain");
+    g.appendChild(el("span", "v " + gainCls, gainV));
+    if (gainSub) g.appendChild(el("span", "s", gainSub));
+    h.appendChild(g);
+    return h;
+  }
+  function actions(it, vf, key) {
+    const d = el("div", "c-actions");
+    const sp = el("a", "btn small primary", "Skinport ↗");
+    sp.href = skinportLink(it.p, it.n, 8); sp.target = "_blank"; sp.rel = "noopener";
+    d.appendChild(sp);
+    const f = el("a", "btn small", "Fiche");
+    f.href = ficheUrl(it.n); f.title = "Fiche du skin : prix, ventes vues dans le flux, prix selon le float";
+    d.appendChild(f);
+    if (vf) d.appendChild(verifButton(vf));
+    d.appendChild(el("span", "grow"));
+    const t = el("button", "btn small", EXPANDED.has(key) ? "Détail ▴" : "Détail ▾");
+    t.type = "button";
+    t.onclick = () => { if (EXPANDED.has(key)) EXPANDED.delete(key); else EXPANDED.add(key); renderList(); };
+    d.appendChild(t);
+    return d;
+  }
+  const EXPANDED = new Set();
+
+  function wallTxt(lot) {
+    return lot.lowered ? "baissée pour partir en " + hz(S.horizon) : lot.capped ? "plafond : haut des ventes"
+      : lot.wallKind === "connue" ? "1 ct sous " + eur(lot.wall) : lot.wallKind === "api" ? "1 ct sous le min API"
+      : lot.wallKind === "inconnues" ? "1 ct sous le reste du marché" : "aucune annonce au-dessus";
+  }
+
+  function offerCard(r) {
+    const { it, b, lot } = r, now = Date.now(), vf = verifFor("offres", r);
+    const card = el("article", "card" + (PICKED.has(r.key) ? " pick" : "") + (r.weak ? " weak" : ""));
+    const meta = [catFr(it), typeLabel(it.n), "≈ " + num(lot.lam, lot.lam < 10 ? 1 : 0) + " ventes/j"].filter(Boolean).join(" · ");
+    const bs = [];
+    if (PICKED.has(r.key)) bs.push(badge("★ dans la sélection", "acc", "Fait partie des offres choisies pour ton budget (bloc Sélection)"));
+    if (r.weak) bs.push(badge("sans marge", "neg", "Pas rentable avec tes réglages : affiché parce que « Montrer aussi les skins sans marge » est coché"));
+    if (r.odd) bs.push(badge("⚠ trop beau ?", "neg", "Prix d'achat bien en dessous des ventes habituelles (prix typique " + eur(lot.m) + ") ou marge de plus de "
+      + Math.round(ODD_ROI * 100) + " % : l'annonce est peut-être réservée, déjà retirée, ou d'une autre variante. Vérifie sur Skinport avant d'acheter. "
+      + "Exclue de la sélection."));
+    if (r.li.t && now - r.li.t < NEW_MS) bs.push(badge("nouvelle", "pos", "Mise en vente il y a moins d'1 h"));
+    const perDay = isFinite(lot.Tk) && lot.gain > 0 ? " · " + signed(r.perDay).replace("+", "") + "/j" : "";
+    card.appendChild(headOf(it, meta, signed(lot.gain), lot.gain >= 0 ? "pos" : "neg", pct(lot.roi) + perDay, bs));
+
+    const lo = lot.units[0].p, hi = lot.units[lot.k - 1].p;
+    const buy = lot.k === 1 ? eur(lo) : hi > lo ? lot.k + " annonces" : lot.k + " × " + eur(lo);
+    const buySub = (lot.k > 1 && hi > lo ? eur(lo) + " → " + eur(hi) + " · " : lot.k > 1 ? "" : "") + "total " + eur(lot.cost);
+    const stats = el("div", "c-stats");
+    const when = (r.li.main && r.li.main !== "—" ? "mise en vente " + r.li.main : "") + (lot.unknownIncluded ? (lot.k === 1 ? " · " : "") + "min API" : "");
+    stats.appendChild(stat("Acheter", buy, lot.k === 1 ? when.replace(/^ · /, "") : buySub + (lot.unknownIncluded ? " · dont min API" : ""),
+      "", "Les annonces les moins chères du skin, prix par prix (toutes celles d'un même prix)."
+        + (lot.unknownIncluded ? " « min API » : annonce pas vue dans le flux, prix connu par l'API, heure estimée et usure inconnue." : "")));
+    const wallOld = lot.wallLv && lot.wallLv.old;
+    stats.appendChild(stat("Revendre", eur(lot.R) + (wallOld ? " ⚠" : ""), "net " + eur(lot.netR) + " · " + wallTxt(lot), "",
+      "Prix de revente de chaque exemplaire ; net = après la commission Skinport."
+        + (wallOld ? " ⚠ L'annonce suivante (" + eur(lot.wall) + ") n'a pas été revue depuis plus de 24 h : son prix a pu baisser, la revente visée serait alors trop haute." : "")));
+    const sale = lot.k > 1 ? dur(lot.T1) + " → " + dur(lot.Tk) : dur(lot.Tk);
+    stats.appendChild(stat("Vente", "≈ " + sale, Math.round(lot.pAll * 100) + " % en " + hz(S.horizon), "",
+      "Délai estimé pour " + (lot.k > 1 ? "le 1er et le dernier exemplaire" : "vendre") + ", et probabilité que tout parte dans le délai choisi"));
+    card.appendChild(stats);
+
+    const warns = el("div", "warns");
+    const old = lotOld(lot, now);
+    if (old) { const w = el("div", "warn", lot.k === 1 ? "⚠ prix peut-être baissé (vu il y a plus de 24 h)" : "⚠ " + old + " sur " + lot.k + " annonces pas revues depuis 24 h"); w.title = STALE_TITLE; warns.appendChild(w); }
+    if (warns.childNodes.length) card.appendChild(warns);
+    card.appendChild(actions(it, vf, r.key));
+    const line = verifLine(vf);
+    if (line) card.appendChild(line);
+    if (EXPANDED.has(r.key)) card.appendChild(offerDetail(r, vf));
+    return card;
+  }
+
+  function offerDetail(r, vf) {
+    const { b, lot } = r, now = Date.now(), d = el("div", "detail");
+    const why = lot.lowered ? "baissée sous " + (isFinite(lot.wall) ? "l'annonce suivante (" + eur(lot.wall) + ")" : "le plafond") + " pour que tout parte en " + hz(S.horizon)
+      : lot.capped ? "plafond : " + lot.capSrc : lot.wallKind === "connue" ? "1 centime sous l'annonce suivante (" + eur(lot.wall) + "), plafond " + eur(lot.cap)
+      : lot.wallKind === "api" ? "1 centime sous l'annonce au min de l'API"
+      : lot.wallKind === "inconnues" ? "1 centime sous le reste du marché (annonces pas vues, au moins " + eur(lot.wall) + " d'après l'API), plafond " + eur(lot.cap)
+      : "plafond : " + lot.capSrc;
+    const parts = [
+      "Revente visée " + eur(lot.R) + " : " + why,
+      "coût " + eur(lot.cost) + " → revente nette " + eur(lot.netR * lot.k) + " = " + signed(lot.gain),
+      "rythme ≈ " + num(lot.lam, 2) + " ventes/j (" + (b.sales_7d || 0) + " vues dans le flux en 7 j), prix typique " + eur(lot.m),
+      lot.emp ? "exemplaires identiques : ≈ " + num(lot.rho, 1) + " revendus/j à ce prix (moitié des ventes tradables vues au-dessus)"
+        : "à ce prix, l'annonce en tête part ≈ " + num(lot.rho, 2) + " fois/j ; nouvelles annonces moins chères attendues ≈ " + num(lot.nu, 2) + "/j",
+      lot.U >= 0.5 ? "≈ " + Math.round(lot.U) + " annonce(s) pas vue(s) estimée(s) moins chère(s) devant les tiennes" : "",
+      "annonces tradables connues : " + lot.knownAll + " sur " + (b.q_t || "?") + (lot.coverage !== null && lot.coverage < 0.9
+        ? " (les autres, mises en vente avant l'enregistrement, peuvent être moins chères que la revente visée : regarde la page Skinport)" : ""),
+      lot.wallLv && lot.wallLv.old ? "⚠ l'annonce suivante (" + eur(lot.wall) + ") n'a pas été revue depuis plus de 24 h : son prix a pu baisser" : ""
+    ].filter(Boolean);
+    d.appendChild(el("p", "", parts.join(" · ")));
+    const vs = verifState(vf), vu = vs && vs.res ? vs.res.units : null;
+    const tw = el("div", "tw"), t = el("table"), th = el("tr");
+    const big = lot.k > 12;
+    const heads = big ? ["Prix", "Nombre"].concat(vu ? ["Vérifié"] : [], ["Mise en vente", "Gain net / u", "Vente du dernier"])
+      : ["#", "Prix"].concat(vu ? ["Vérifié"] : [], ["Mise en vente", "Usure", "Gain net", "Vente"]);
+    for (const h of heads) th.appendChild(el("th", "", h));
+    t.appendChild(th);
+    if (big) {
+      let rank = 0;
+      for (const l of lot.levels) {
+        rank += l.n;
+        const tr = el("tr"), pc = el("td", "", eur(l.p));
+        if (l.unknown) pc.appendChild(el("span", "sub unk", "min API, pas vue"));
+        tr.appendChild(pc);
+        tr.appendChild(el("td", "", String(l.n)));
+        if (vu) { const gone = vu.slice(rank - l.n, rank).filter(s => s.st !== "listed").length; tr.appendChild(el("td", gone ? "neg" : "pos", gone ? gone + " partie(s)" : "en vente")); }
+        const li = l.unknown ? listedInfo(l, now) : { main: l.t ? fmtWhen(l.t, now) : "—", sub: "" };
+        const ltd = el("td", "", li.main);
+        if (!l.unknown && l.old) ltd.appendChild(el("span", "sub unk", "⚠ " + l.old + " pas revue(s) depuis 24 h"));
+        tr.appendChild(ltd);
+        tr.appendChild(el("td", l.gain >= 0 ? "pos" : "neg", signed(l.gain)));
+        tr.appendChild(el("td", "", "≈ " + dur(lot.units[rank - 1].T)));
+        t.appendChild(tr);
+      }
+    } else {
+      lot.units.forEach((u, i) => {
+        const tr = el("tr");
+        tr.appendChild(el("td", "", (i + 1) + "/" + lot.k));
+        const pc = el("td", "", eur(u.p));
+        if (u.unknown) pc.appendChild(el("span", "sub unk", "min API, pas vue"));
+        tr.appendChild(pc);
+        if (vu) tr.appendChild(el("td", vu[i].st === "listed" ? "pos" : "neg", verifUnitTxt(vu[i], now)));
+        const li = listedInfo(u, now), ltd = el("td", "", li.main);
+        if (li.sub) ltd.appendChild(el("span", "sub", li.sub));
+        if (li.stale) ltd.appendChild(el("span", "sub unk", "⚠ prix peut-être baissé"));
+        if (li.title) ltd.title = li.title;
+        tr.appendChild(ltd);
+        tr.appendChild(el("td", "", u.wear === null || u.wear === undefined ? "—" : u.wear.toFixed(4)));
+        tr.appendChild(el("td", u.gain >= 0 ? "pos" : "neg", signed(u.gain)));
+        tr.appendChild(el("td", "", "≈ " + dur(u.T)));
+        t.appendChild(tr);
+      });
+    }
+    tw.appendChild(t);
+    d.appendChild(tw);
+    return d;
+  }
+
+  function tpCard(r) {
+    const { it, b, t } = r, o = t.best, vf = verifFor("tp", r);
+    const card = el("article", "card");
+    const meta = [catFr(it), typeLabel(it.n), "volatilité ≈ " + num(t.sigma.s * 100, 1) + " %/j"].filter(Boolean).join(" · ");
+    card.appendChild(headOf(it, meta, signed(o.gap), o.gap >= 0 ? "pos" : "neg", pct(o.roi) + " · " + pct(o.roiDay) + "/j"));
+    const li = listedInfo(o, Date.now());
+    const stats = el("div", "c-stats");
+    stats.appendChild(stat("Acheter", eur(o.p), "protection " + num(o.d, 1) + " j" + (o.wear === null || o.wear === undefined ? "" : " · usure " + o.wear.toFixed(4)), "",
+      "Offre trade-protect : achetée maintenant, livrée à la fin de sa protection"));
+    stats.appendChild(stat("Revendre", eur(o.resale), "net " + eur(o.netR) + (S.tpSell === "now" ? " · tout de suite" : " · proba 48 h " + Math.round(t.prob * 100) + " %"), "",
+      S.tpSell === "now" ? "Revente tout de suite, encore sous trade-protect" : "Revente une fois l'item tradable (prix « Très rapide »)"));
+    stats.appendChild(stat("Marge de sécurité", "−" + eur(o.margin), num(o.marginPct * 100, 1) + " % · écart brut " + signed(o.gapExp), "",
+      "z × volatilité × √(jours d'exposition) : le prix peut bouger pendant la protection"));
+    card.appendChild(stats);
+    const warns = el("div", "warns");
+    warns.appendChild(el("div", "c-meta", "Mise en vente " + li.main + (li.sub ? " · " + li.sub : "") + " · " + t.offers.length + " offre(s) sous le seuil, " + (b.known_tp || 0) + " connues"));
+    if (li.stale) { const w = el("div", "warn", "⚠ prix peut-être baissé (vu il y a plus de 24 h)"); w.title = STALE_TITLE; warns.appendChild(w); }
+    card.appendChild(warns);
+    card.appendChild(actions(it, vf, "tp|" + r.key));
+    const line = verifLine(vf);
+    if (line) card.appendChild(line);
+    if (EXPANDED.has("tp|" + r.key)) {
+      const d = el("div", "detail");
+      d.appendChild(el("p", "", "Volatilité " + num(t.sigma.s * 100, 1) + " %/jour, " + t.sigma.src + " · marge = " + S.z + " × σ × √(jours d'exposition) · min tradable actuel " + eur(it.ask)));
+      const tw = el("div", "tw"), tb = el("table"), th = el("tr");
+      for (const h of ["Prix", "Mise en vente", "Jours", "Usure", "Revente", "Écart", "Marge", "Gain", "ROI/j"]) th.appendChild(el("th", "", h));
+      tb.appendChild(th);
+      for (const x of t.offers) {
+        const tr = el("tr");
+        tr.appendChild(el("td", "", eur(x.p)));
+        tr.appendChild(el("td", "", listedInfo(x, Date.now()).main));
+        tr.appendChild(el("td", "", num(x.d, 1)));
+        tr.appendChild(el("td", "", x.wear === null || x.wear === undefined ? "—" : x.wear.toFixed(4)));
+        tr.appendChild(el("td", "", eur(x.resale)));
+        tr.appendChild(el("td", "", signed(x.gapExp)));
+        tr.appendChild(el("td", "", "−" + eur(x.margin)));
+        tr.appendChild(el("td", x.gap >= 0 ? "pos" : "neg", signed(x.gap)));
+        tr.appendChild(el("td", "", pct(x.roiDay)));
+        tb.appendChild(tr);
+      }
+      tw.appendChild(tb); d.appendChild(tw); card.appendChild(d);
+    }
+    return card;
+  }
+
+  function patCard(r) {
+    const { it, c, st } = r, now = Date.now();
+    const vf = st.key === "listed" ? verifFor("pat", r) : null;
+    const card = el("article", "card");
+    const meta = [PAT_FAMILY_LABEL[c.fam], patLocked(c, now) ? "trade-protect " + num((c.lk - now) / 86400e3, 1) + " j" : c.tp ? "tradable (protection finie)" : "tradable",
+      c.alerted ? "🔔 alerte envoyée" : ""].filter(Boolean).join(" · ");
+    const bs = [badge(st.txt + (st.sub ? " · " + st.sub : ""), st.key === "listed" ? "pos" : "neg", st.title || "")];
+    card.appendChild(headOf(it, meta, signed(c.g), "pos", "+" + c.pct + " %", bs));
+    const stats = el("div", "c-stats");
+    const seedOk = c.fam !== "charm" && c.seed !== null && c.seed !== undefined;
+    stats.appendChild(stat("Pattern", fmtPatX(c.fam, c.x), seedOk ? "seed " + c.seed : "", "", "Template du charm, % de bleu (Heat Treated, Case Hardened) ou % de fade"));
+    stats.appendChild(stat("Prix", eur(c.p), "ordinaire ≈ " + eur(c.base)));
+    stats.appendChild(stat("Revente", "≥ " + eur(c.V), "net " + eur(net(c.V)) + " · " + c.n_comps + " vente(s) comparable(s)", "",
+      "Plus basse des ventes comparables vues dans le flux (30 j), ramenée au prix suggéré actuel"));
+    card.appendChild(stats);
+    const w = el("div", "warns");
+    w.appendChild(el("div", "c-meta", "Vue dans le flux " + fmtWhen(c.t, now) + " · revente sans doute lente : peu d'acheteurs cherchent un pattern précis"));
+    if (st.key === "listed" && now - c.t > STALE_MS) { const x = el("div", "warn", "⚠ prix peut-être baissé (vu il y a plus de 24 h)"); x.title = STALE_TITLE; w.appendChild(x); }
+    card.appendChild(w);
+    const acts = actions(it, vf, "pat|" + r.key);
+    if (seedOk) {
+      const a = el("a", "btn small", "Ce seed ↗");
+      a.href = skinportLink(it.p, it.n, 8) + "&pattern=" + c.seed; a.target = "_blank"; a.rel = "noopener";
+      a.title = "Seulement les offres de ce seed sur Skinport";
+      acts.insertBefore(a, acts.children[1]);
+    }
+    card.appendChild(acts);
+    const line = vf ? verifLine(vf) : null;
+    if (line) card.appendChild(line);
+    if (EXPANDED.has("pat|" + r.key)) {
+      const d = el("div", "detail");
+      d.appendChild(el("p", "", [fmtPatX(c.fam, c.x) + (seedOk ? " (seed " + c.seed + ")" : "") + " à " + eur(c.p) + ", prix suggéré " + eur(c.sp),
+        c.nst ? c.nst + " sticker(s) appliqué(s)" : "", c.nch ? "charm appliqué" : "",
+        c.alerted ? "alerte ntfy envoyée à " + hhmm(c.alerted) : "pas d'alerte"].filter(Boolean).join(" · ")));
+      const tw = el("div", "tw"), tb = el("table"), th = el("tr");
+      for (const h of ["Ventes comparables", "Prix", "Usure", "Date"]) th.appendChild(el("th", "", h));
+      tb.appendChild(th);
+      for (const h of c.comps) {
+        const tr = el("tr");
+        tr.appendChild(el("td", "", fmtPatX(c.fam, h[0])));
+        tr.appendChild(el("td", "", eur(h[1])));
+        tr.appendChild(el("td", "", (h[2] || "—") + (h[4] ? "" : " (compte pour moitié)")));
+        tr.appendChild(el("td", "", fmtWhen(h[3], now)));
+        tb.appendChild(tr);
+      }
+      tw.appendChild(tb); d.appendChild(tw); card.appendChild(d);
+    }
+    return card;
+  }
+
+  function renderPlan() {
+    const box = $("plan");
+    if (S.tab !== "offres" || !PLAN) { box.classList.add("hidden"); return; }
+    box.classList.remove("hidden");
+    box.innerHTML = "";
+    const narrow = window.matchMedia && matchMedia("(max-width: 759px)").matches;
+    const open = S.planOpen === null ? !narrow : S.planOpen;
+    const head = el("div", "plan-head");
+    head.title = open ? "Replier la liste" : "Voir les offres choisies";
+    head.onclick = () => { S.planOpen = !open; save(); renderPlan(); };
+    head.appendChild(el("span", "plan-title", "Sélection pour " + eur(PLAN.budget).replace(",00", "")));
+    const k = el("div", "plan-kpis");
+    if (!PLAN.pick.length) {
+      k.appendChild(el("span", "", PLAN.cand ? "aucune offre rentable ne tient dans ce budget" : "aucune offre rentable avec ces réglages pour l'instant"));
+    } else {
+      const kv = (label, value, cls) => { const s = el("span", "", label + " "); s.appendChild(el("b", cls || "", value)); return s; };
+      k.appendChild(kv(PLAN.pick.length > 1 ? PLAN.pick.length + " offres ·" : "1 offre ·", "coût " + eur(PLAN.cost)));
+      k.appendChild(kv("gain", signed(PLAN.gain) + " (" + pct(PLAN.roi) + ")", "pos"));
+      k.appendChild(kv("tout revendu en", "≈ " + dur(PLAN.tMax)));
+      if (PLAN.left >= 1) k.appendChild(kv("reste", eur(PLAN.left)));
+      k.appendChild(el("span", "plan-toggle", open ? "▴ replier" : "▾ voir les offres"));
+    }
+    head.appendChild(k);
+    box.appendChild(head);
+    if (PLAN.pick.length && open) {
+      const list = el("div", "plan-list");
+      for (const r of PLAN.pick.slice(0, 12)) {
+        const row = el("div", "plan-row");
+        const a = el("a", "", (r.lot.k > 1 ? r.lot.k + " × " : "") + r.it.n);
+        a.href = skinportLink(r.it.p, r.it.n, 8); a.target = "_blank"; a.rel = "noopener";
+        row.appendChild(a);
+        row.appendChild(el("span", "m hide-m", eur(r.lot.cost) + " · ≈ " + dur(r.lot.Tk)));
+        row.appendChild(el("span", "g", signed(r.lot.gain)));
+        list.appendChild(row);
+      }
+      if (PLAN.pick.length > 12) list.appendChild(el("div", "plan-note", "+ " + (PLAN.pick.length - 12) + " autres (marquées ★ dans la liste)"));
+      box.appendChild(list);
+    }
+    if (open || !PLAN.pick.length) box.appendChild(el("div", "plan-note", "Les offres qui rapportent le plus par euro et par jour, ajoutées tant qu'elles tiennent dans le budget (réglable dans les filtres), marquées ★ dans la liste. Revois chaque annonce sur Skinport avant d'acheter."));
+  }
+
+  function emptyState() {
+    const d = el("div", "empty");
+    if (S.tab === "offres") {
+      d.appendChild(el("b", "", "Aucune offre rentable avec ces réglages pour l'instant."));
+      d.appendChild(el("div", "", "Le marché est efficace au prix le plus bas : les vraies affaires apparaissent surtout quand une annonce pas chère arrive (plus souvent la journée et le soir) et partent vite. Tu peux élargir les réglages :"));
+      const b1 = el("button", "btn small", "Revente en 7 jours"); b1.type = "button"; b1.onclick = () => { S.horizon = 168; syncControls(); changed(); };
+      const b2 = el("button", "btn small", "Marge ≥ 1 %"); b2.type = "button"; b2.onclick = () => { S.minPct = 1; S.minEur = 0.2; syncControls(); changed(); };
+      const b3 = el("button", "btn small", "Montrer tous les skins"); b3.type = "button"; b3.onclick = () => { S.showAll = true; syncControls(); changed(); };
+      const row = el("div", "c-actions"); row.style.marginTop = "8px"; row.append(b1, b2, b3);
+      d.appendChild(row);
+    } else if (S.tab === "tp") {
+      d.appendChild(el("b", "", "Aucune offre trade-protect rentable après la marge de sécurité."));
+      d.appendChild(el("div", "", "Baisse la prudence (z) ou la probabilité minimale dans les filtres pour en voir plus."));
+    } else {
+      d.appendChild(el("b", "", !PAT ? "Pas encore de données sur les patterns" + (PAT_ERR ? " (" + PAT_ERR + ")" : "") + "." : "Aucun pattern rare avec ces filtres."));
+    }
+    return d;
+  }
+
+  function renderList() {
+    const list = $("list");
+    list.innerHTML = "";
+    const rows = LISTS[S.tab] || [];
+    if (!BOOK || !CAT) { list.appendChild(el("div", "loading", dataErr ? "Données indisponibles." : "Chargement…")); return; }
+    if (!rows.length) list.appendChild(emptyState());
+    const mk = S.tab === "offres" ? offerCard : S.tab === "tp" ? tpCard : patCard;
+    for (const r of rows.slice(0, shown)) list.appendChild(mk(r));
+    $("more").classList.toggle("hidden", rows.length <= shown);
+    $("more").textContent = "Afficher plus (" + (rows.length - shown) + ")";
+  }
+
+  function renderCount() {
+    const rows = LISTS[S.tab] || [];
+    let t = "";
+    if (S.tab === "offres") {
+      const good = rows.filter(r => !r.weak).length;
+      t = good + " offre" + (good > 1 ? "s" : "") + " rentable" + (good > 1 ? "s" : "") + " revendue" + (good > 1 ? "s" : "") + " en " + hz(S.horizon)
+        + (rows.length > good ? " · " + (rows.length - good) + " sans marge" : "");
+    } else if (S.tab === "tp") {
+      t = rows.length + " offre(s) trade-protect rentable(s) après la marge de sécurité";
+    } else if (PAT) {
+      const n = rows.filter(r => r.st.key === "listed").length;
+      t = rows.length + " pattern(s) sur " + PAT.rule.keep_days + " jours, dont " + n + " peut-être encore en vente"
+        + (Date.now() - PAT.generated > 10 * 60e3 ? " · ⚠ pas mis à jour depuis " + hhmm(PAT.generated) : "");
+    }
+    $("count").textContent = t;
+    $("nOffres").textContent = BOOK ? String(LISTS.offres.filter(r => !r.weak).length) : "";
+    $("nTp").textContent = BOOK ? String(LISTS.tp.length) : "";
+    $("nPat").textContent = PAT ? String(LISTS.pat.filter(r => r.st.key === "listed").length) : "";
+  }
+
+  function chipsOf() {
+    const c = [];
+    const add = (label, value, key) => c.push([label, value, key]);
+    if (S.tab === "offres") {
+      add("budget", S.budget ? eur(S.budget).replace(",00", "") : "illimité", "budget");
+      add("gain ≥", eur(S.minEur || 0), "minEur");
+      add("marge ≥", num(S.minPct || 0) + " %", "minPct");
+      add("revendu en", hz(S.horizon), "horizon");
+      if (S.minLam) add("ventes/j ≥", num(S.minLam), "minLam");
+      add("annonces pas vues", S.unknown === "ignore" ? "ignorées" : "estimées", "unknown");
+      if (S.onlyNew) add("", "nouvelles seulement", "onlyNew");
+      if (S.showAll) add("", "+ sans marge", "showAll");
+    } else if (S.tab === "tp") {
+      add("prudence z", num(S.z, 2), "z"); add("proba 48 h ≥", S.tpProb + " %", "tpProb"); add("protection ≤", num(S.maxDays) + " j", "maxDays");
+      add("gain ≥", eur(S.minEur || 0), "minEur");
+      if (S.tpSell === "now") add("revente", "tout de suite", "tpSell");
+    } else {
+      if (S.patFam) add("famille", PAT_FAMILY_LABEL[S.patFam] || S.patFam, "patFam");
+      if (S.patSt !== "all") add("statut", S.patSt === "listed" ? "en vente ?" : "vendues", "patSt");
+      if (S.patLock !== "all") add("trade lock", S.patLock === "none" ? "sans" : "avec", "patLock");
+    }
+    if (S.priceMin !== null || S.priceMax !== null) add("prix", (S.priceMin !== null ? eur(S.priceMin) : "0") + " – " + (S.priceMax !== null ? eur(S.priceMax) : "∞"), "priceMin");
+    if (S.type !== "all") add("type", ({ normal: "Normal", st: "StatTrak™", souvenir: "Souvenir" })[S.type], "type");
+    if (S.cat) add("catégorie", CAT_FR[S.cat] || S.cat, "cat");
+    return c;
+  }
+  function renderChips() {
+    const box = $("chips");
+    box.innerHTML = "";
+    for (const [label, value] of chipsOf()) {
+      const ch = el("span", "chip");
+      if (label) ch.append(label + " ");
+      ch.appendChild(el("b", "", value));
+      ch.title = "Modifier dans les filtres";
+      ch.onclick = () => openFilters(true);
+      box.appendChild(ch);
+    }
+  }
+
+  function render() {
+    renderStatus();
+    document.querySelectorAll("#tabs button").forEach(b => { const on = b.dataset.t === S.tab; b.classList.toggle("on", on); b.setAttribute("aria-selected", on); });
+    document.querySelectorAll(".only-offres").forEach(e => e.classList.toggle("hidden", S.tab !== "offres"));
+    document.querySelectorAll(".only-tp").forEach(e => e.classList.toggle("hidden", S.tab !== "tp"));
+    document.querySelectorAll(".only-pat").forEach(e => e.classList.toggle("hidden", S.tab !== "pat"));
+    document.querySelectorAll(".not-pat").forEach(e => e.classList.toggle("hidden", S.tab === "pat"));
+    const n = FKEYS.all.concat(FKEYS[S.tab] || []).filter(k => (S[k] ?? null) !== (DEFAULTS[k] ?? null)).length;
+    $("filtersBtn").textContent = "⚙ Filtres" + (n ? " (" + n + ")" : "");
+    renderChips();
+    renderPlan();
+    renderCount();
+    renderList();
+  }
+
+  // ---------------------------------------------------------------- contrôles
+  function syncControls() {
+    document.querySelectorAll("#horizon button").forEach(x => x.classList.toggle("on", Number(x.dataset.h) === S.horizon));
+    const set = (id, v) => { $(id).value = v ?? ""; };
+    set("budget", S.budget); set("minEur", S.minEur); set("minPct", S.minPct); set("minLam", S.minLam);
+    set("priceMin", S.priceMin); set("priceMax", S.priceMax); set("z", S.z); set("tpProb", S.tpProb); set("maxDays", S.maxDays);
+    $("tpSell").value = S.tpSell; $("unkSel").value = S.unknown; $("typeSel").value = S.type; $("catSel").value = S.cat;
+    $("patFamSel").value = S.patFam; $("patStSel").value = S.patSt; $("patLockSel").value = S.patLock;
+    $("onlyNew").checked = !!S.onlyNew; $("showAll").checked = !!S.showAll;
+    $("search").value = S.search; $("searchClear").classList.toggle("show", !!S.search);
+    const sel = $("sortSel");
+    sel.innerHTML = "";
+    for (const [v, label] of SORTS[S.tab]) sel.appendChild(Object.assign(el("option", "", "Tri : " + label), { value: v }));
+    sel.value = S[SORT_KEY[S.tab]];
+  }
+  function changed(soon) { shown = PAGE; save(); if (soon) recomputeSoon(); else recompute(); }
+  function openFilters(open) {
+    const f = $("filters");
+    f.classList.toggle("hidden", !open);
+    $("filtersBtn").setAttribute("aria-expanded", open);
+    if (open) f.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  }
+  const bindNum = (id, key, opt) => {
+    $(id).oninput = e => {
+      let v = numOrNull(e.target.value);
+      if (v === null) v = opt && opt.empty !== undefined ? opt.empty : null;
+      if (v !== null && opt && opt.min !== undefined) v = Math.max(opt.min, v);
+      if (v !== null && opt && opt.max !== undefined) v = Math.min(opt.max, v);
+      S[key] = v; changed(true);
+    };
+  };
+  bindNum("budget", "budget", { min: 0 });
+  bindNum("minEur", "minEur", { empty: 0, min: 0 });
+  bindNum("minPct", "minPct", { empty: 0, min: 0 });
+  bindNum("minLam", "minLam", { min: 0 });
+  bindNum("priceMin", "priceMin", { min: 0 });
+  bindNum("priceMax", "priceMax", { min: 0 });
+  bindNum("z", "z", { empty: DEFAULTS.z, min: 0, max: 3 });
+  bindNum("tpProb", "tpProb", { empty: 0, min: 0, max: 100 });
+  bindNum("maxDays", "maxDays", { empty: DEFAULTS.maxDays, min: 0, max: 8 });
+  const bindSel = (id, key) => { $(id).onchange = e => { S[key] = e.target.value; changed(); }; };
+  bindSel("tpSell", "tpSell"); bindSel("unkSel", "unknown"); bindSel("typeSel", "type"); bindSel("catSel", "cat");
+  bindSel("patFamSel", "patFam"); bindSel("patStSel", "patSt"); bindSel("patLockSel", "patLock");
+  $("onlyNew").onchange = e => { S.onlyNew = e.target.checked; changed(); };
+  $("showAll").onchange = e => { S.showAll = e.target.checked; changed(); };
+  document.querySelectorAll("#horizon button").forEach(x => x.onclick = () => { S.horizon = Number(x.dataset.h); syncControls(); changed(); });
+  document.querySelectorAll("#tabs button").forEach(x => x.onclick = () => {
+    S.tab = x.dataset.t; EXPANDED.clear(); shown = PAGE; save(); syncControls();
+    try { history.replaceState(null, "", S.tab === "offres" ? location.pathname : "#" + (S.tab === "pat" ? "patterns" : "tp")); } catch (e) {}
+    render();
+  });
+  $("sortSel").onchange = e => { S[SORT_KEY[S.tab]] = e.target.value; changed(); };
+  $("search").oninput = e => { S.search = e.target.value; $("searchClear").classList.toggle("show", !!S.search); changed(true); };
+  $("searchClear").onclick = () => { S.search = ""; syncControls(); changed(); };
+  $("filtersBtn").onclick = () => openFilters($("filters").classList.contains("hidden"));
+  $("closeFilters").onclick = () => openFilters(false);
+  $("resetFilters").onclick = () => {
+    const keep = { tab: S.tab, search: S.search, sortOff: S.sortOff, sortTp: S.sortTp, sortPat: S.sortPat };
+    S = Object.assign({}, DEFAULTS, keep); syncControls(); changed();
+  };
+  $("more").onclick = () => { shown += PAGE; renderList(); };
+
+  // Écran tactile : les explications en infobulle (attribut title) s'affichent par un appui, en bas de l'écran.
+  if (window.matchMedia && matchMedia("(hover: none)").matches) {
+    const tip = el("div", "tip");
+    document.body.appendChild(tip);
+    let tipTimer = null;
+    document.addEventListener("click", e => {
+      const t = e.target.closest("[title]");
+      if (!t || !t.title || e.target.closest("a, button, input, select, textarea, label")) { tip.classList.remove("show"); return; }
+      tip.textContent = t.title;
+      tip.classList.add("show");
+      clearTimeout(tipTimer);
+      tipTimer = setTimeout(() => tip.classList.remove("show"), 6000);
+    });
+  }
+
+  syncControls();
+  render();
+  load();
+  // Carnet rechargé toutes les 3 min quand la page est visible, et au retour sur l'onglet s'il a plus de 3 min.
+  setInterval(() => { if (document.visibilityState === "visible") load(); }, 3 * 60e3);
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible" && BOOK && Date.now() - BOOK.generated > 3 * 60e3) load();
+  });
+})();
+</script>
+<script src="../calc.js" defer></script>
+</body>
+</html>

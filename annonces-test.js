@@ -462,4 +462,16 @@ test("page des prix (mode Annonces) : niveau le moins cher seul, revente visée 
   near(k.R, 3.49, 1e-9, "1 ct sous le niveau suivant");
 });
 
+test("catégorie : ancien lien (cat=) et format actuel (/market/<catégorie>/)", () => {
+  assert.strictEqual(A.catOf({ p: "https://skinport.com/market?item=x&cat=Rifle" }), "Rifle");
+  assert.strictEqual(A.catOf({ p: "https://skinport.com/market/rifle/ak-47?item=Redline" }), "Rifle");
+  assert.strictEqual(A.catOf({ p: "https://skinport.com/market/container/fracture-case?item=Fracture%20Case" }), "Container");
+  assert.strictEqual(A.catOf({ p: "https://skinport.com/market/music-kit/x?item=y" }), "Music Kit");
+  assert.strictEqual(A.catOf({ p: "https://skinport.com/market/sticker/abc" }), "Sticker");
+  assert.strictEqual(A.catOf({ p: null }), "Autre");
+  // modèle des exemplaires identiques pour les caisses et stickers, avec le lien actuel
+  assert.strictEqual(A.famOf({ p: "https://skinport.com/market/container/fracture-case?item=Fracture%20Case" }), A.FS.STACK);
+  assert.strictEqual(A.famOf({ p: "https://skinport.com/market/rifle/ak-47?item=Redline" }), A.FS.SKINS);
+});
+
 console.log(n + " tests OK");

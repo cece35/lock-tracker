@@ -33,9 +33,23 @@ const STALE_TITLE = "Prix vu il y a plus de 24 h : le vendeur a pu le baisser, l
   + "Mesuré du 19 au 27/11 : ~45 % des annonces vendues après 1 à 3 jours en vente l'ont été à un autre prix que celui vu "
   + "(64 à 70 % après 3 jours), presque toujours plus bas (−5 à −13 % en médiane).";
 
+// Catégorie Skinport d'un item (Rifle, Knife, Sticker, Container…), d'après son lien marché « p » : ancien format
+// « …/market?…&cat=Rifle », format actuel (depuis le 26/11/2026) « https://skinport.com/market/rifle/ak-47?item=… ».
+// Avant ce correctif, le format actuel donnait « Autre » partout : filtre catégorie vide, et les caisses et stickers
+// prenaient le modèle de vente des skins (famOf) au lieu de celui des exemplaires identiques.
+const CAT_BY_SEG = { sticker: "Sticker", rifle: "Rifle", pistol: "Pistol", smg: "SMG", knife: "Knife", heavy: "Heavy",
+  graffiti: "Graffiti", charm: "Charm", container: "Container", gloves: "Gloves", "music-kit": "Music Kit", patch: "Patch",
+  agent: "Agent", equipment: "Equipment", collectible: "Collectible", pass: "Pass", key: "Key", gift: "Gift", tag: "Tag", tool: "Tool" };
 function catOf(it) {
-  try { return new URLSearchParams((it.p || "").split("?")[1] || "").get("cat") || "Autre"; }
-  catch (e) { return "Autre"; }
+  const p = (it && it.p) || "";
+  try {
+    const c = new URLSearchParams(p.split("?")[1] || "").get("cat");
+    if (c) return c;
+  } catch (e) { /* lien illisible : on regarde le chemin */ }
+  const i = p.indexOf("/market/");
+  if (i < 0) return "Autre";
+  const seg = p.slice(i + 8).split(/[/?#&]/)[0].toLowerCase();
+  return CAT_BY_SEG[seg] || (seg ? seg.charAt(0).toUpperCase() + seg.slice(1) : "Autre");
 }
 function itemType(name) {
   const l = name.toLowerCase();
