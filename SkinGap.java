@@ -1198,6 +1198,27 @@ public class SkinGap {
         Path jsonOut = Path.of(outPath).resolveSibling("skins.json");
         Files.writeString(jsonOut, data.toString());
 
+        // Catalogue allégé pour la page Affaires (affaires.html) : seulement les champs qu'elle utilise, en colonnes
+        // (f = noms, rows = une ligne par skin), sans les images (servies à la demande par TradeLockServer, /img) :
+        // ~4 Mo au lieu de ~19 Mo, ~0,7 Mo compressé. Mêmes valeurs que skins.json.
+        StringBuilder lite = new StringBuilder("{\"v\":1,\"f\":[\"n\",\"p\",\"min\",\"ask\",\"xs\",\"xf\",\"xp\",\"xl\","
+                + "\"v7\",\"tmed\",\"h24\",\"h7\",\"h30\",\"h90\",\"qt\"],\"rows\":[");
+        boolean firstLite = true;
+        for (Result r : results) {
+            if (!firstLite) lite.append(",");
+            firstLite = false;
+            lite.append("[\"").append(jsonEscape(r.name())).append("\",\"").append(jsonEscape(r.marketPage())).append("\",")
+                .append(r.minWithLocked()).append(",").append(r.askRaw()).append(",")
+                .append(Math.round(r.fast().salesMedian() * 100) / 100.0).append(",").append(r.fast().price()).append(",")
+                .append(Math.round(r.fast().prob48h() * 1000) / 1000.0).append(",").append(Math.round(r.fast().lambda() * 1000) / 1000.0).append(",")
+                .append(r.volumes().v7j()).append(",").append(r.tradable().median()).append(",")
+                .append(r.volumes().m24h()).append(",").append(r.volumes().m7j()).append(",")
+                .append(r.volumes().m30j()).append(",").append(r.volumes().m90j()).append(",")
+                .append((int) r.tradable().quantity()).append("]");
+        }
+        lite.append("]}");
+        Files.writeString(jsonOut.resolveSibling("skins-lite.json"), lite.toString());
+
         // Horodatage "généré le" figé dans le HTML au moment de la génération (contrairement
         // au reste du dashboard, qui tourne côté navigateur et s'adapte tout seul) : on force
         // donc explicitement le fuseau français, sans quoi ça affiche l'heure UTC du runner
@@ -1257,6 +1278,8 @@ public class SkinGap {
   header { border-bottom:1px solid var(--border); padding-bottom:14px; margin-bottom:14px; display:flex; justify-content:space-between; align-items:baseline; flex-wrap:wrap; gap:8px; }
   .wordmark { font-size:16px; } .wordmark span { color:var(--accent); }
   .tagline { color:var(--muted); font-size:12px; margin-top:4px; }
+  .replaced { background:var(--surface); border:1px solid var(--accent-dim); border-radius:4px; padding:9px 12px; margin:0 0 14px; font-size:12px; color:var(--muted); }
+  .replaced a { color:var(--accent); }
   .navlink { color:var(--muted); font-size:12px; text-decoration:none; border:1px solid var(--border); padding:5px 10px; border-radius:3px; white-space:nowrap; }
   .navlink:hover { color:var(--accent); border-color:var(--accent-dim); }
   .navs { display:flex; gap:8px; flex-wrap:wrap; }
@@ -1373,18 +1396,17 @@ public class SkinGap {
 </style>
 </head>
 <body>
+<!-- Barre de navigation commune du site (TradeLockServer, /<secret>/site.js) -->
+<script src="../site.js"></script>
 <div class="wrap">
   <header>
     <div>
-      <div class="wordmark">skin<span>gap</span></div>
+      <div class="wordmark">Tableau des prix</div>
       <div class="tagline">écart prix de vente espéré vs prix d'achat (Min tradable ou offre trade-protect) — __COUNT__ items — généré le __DATE__</div>
     </div>
-    <div class="navs">
-      <a class="navlink" href="../recherche" title="Chercher un skin et ouvrir sa fiche">→ recherche</a>
-      <a class="navlink" href="annonces.html" title="Lots d'annonces à acheter et offres trade-protect, d'après le carnet d'annonces (flux live)">→ annonces</a>
-      <a class="navlink" id="dashLink" href="__DASHBOARD_URL__">→ dashboard</a>
-    </div>
   </header>
+  <div class="replaced">Les bonnes affaires (prix et annonces réunis, avec ton budget) sont maintenant sur la page
+    <a href="affaires.html">Affaires</a>. Ce tableau de tous les prix reste disponible.</div>
 
   <div class="controls">
     <div class="grp">
@@ -1727,17 +1749,22 @@ function isPatternItem(name) {
   return i >= 0 && ["Heat Treated", "Case Hardened", "Fade"].includes(name.slice(i + 1).split("(")[0].trim());
 }
 
-// Catégorie Skinport (Rifle, Knife, Gloves, Sticker, Agent, Container, Music Kit, ...) :
-// déjà présente dans le paramètre "cat" de l'URL de la page marché ("p"), fournie par
-// l'API Skinport elle-même — pas besoin de la deviner depuis le nom.
+// Catégorie Skinport (Rifle, Knife, Gloves, Sticker, Agent, Container, Music Kit, ...) d'après la page marché ("p") :
+// ancien format "...&cat=Rifle", format actuel (depuis le 26/11/2026) ".../market/rifle/ak-47?item=..." (même règle que
+// catOf de annonces-core.js ; avant, le format actuel donnait "Autre" partout et le filtre Catégorie était vide).
+const CAT_BY_SEG = { sticker: "Sticker", rifle: "Rifle", pistol: "Pistol", smg: "SMG", knife: "Knife", heavy: "Heavy",
+  graffiti: "Graffiti", charm: "Charm", container: "Container", gloves: "Gloves", "music-kit": "Music Kit", patch: "Patch",
+  agent: "Agent", equipment: "Equipment", collectible: "Collectible", pass: "Pass", key: "Key", gift: "Gift", tag: "Tag", tool: "Tool" };
 function catOf(it) {
+  const p = it.p || "";
   try {
-    const qs = it.p.split("?")[1] || "";
-    const params = new URLSearchParams(qs);
-    return params.get("cat") || "Autre";
-  } catch {
-    return "Autre";
-  }
+    const c = new URLSearchParams(p.split("?")[1] || "").get("cat");
+    if (c) return c;
+  } catch { /* lien illisible : on regarde le chemin */ }
+  const i = p.indexOf("/market/");
+  if (i < 0) return "Autre";
+  const seg = p.slice(i + 8).split(/[/?#&]/)[0].toLowerCase();
+  return CAT_BY_SEG[seg] || (seg ? seg.charAt(0).toUpperCase() + seg.slice(1) : "Autre");
 }
 
 function volumeOf(item, p) {
@@ -2073,8 +2100,8 @@ function render() {
       const patBadge = document.createElement("a");
       patBadge.className = "pattern-badge";
       patBadge.textContent = "#";
-      patBadge.href = "annonces.html#patterns";
-      patBadge.title = "Prix qui dépend du # de l'exemplaire (template, % de bleu, % de fade) : écart pas fiable. Bonnes affaires : onglet Patterns rares de la page annonces";
+      patBadge.href = "affaires.html#patterns";
+      patBadge.title = "Prix qui dépend du # de l'exemplaire (template, % de bleu, % de fade) : écart pas fiable. Bonnes affaires : onglet Patterns rares de la page Affaires";
       tdMed.appendChild(patBadge);
     }
     const span = document.createElement("span");

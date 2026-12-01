@@ -925,7 +925,30 @@ Limites :
   à 0,88 le 19/11 mais à 0,99 le 17/11, dominées par quelques achats en gros. Elles gardent donc la
   décote des skins.
 
+# Page « Affaires » (`affaires.html`, décembre 2026)
+
+Depuis le 01/12/2026, elle remplace la page des prix et la page « annonces » dans la navigation. `annonces.html` redirige vers elle, en gardant l'onglet demandé (`#patterns`, `#tp`). `skingap.html` reste disponible comme « tableau des prix ».
+
+Une **offre** est un achat concret : les annonces les moins chères d'un skin, vues dans le flux ou au min de l'API. Elle a un prix de revente visé, calculé comme sur la page annonces (`bestLot` d'`annonces-core.js`), un gain net, un délai de vente et un **€/jour** : le gain divisé par le temps pour tout revendre, avec un minimum de 6 h. Le tri par défaut se fait sur ce €/jour. Il fait remonter aussi les skins chers qui se vendent vite, et pas seulement les petites affaires.
+
+Le bloc **Sélection** choisit les offres pour le budget, 500 € par défaut et réglable dans les filtres. Il les prend dans l'ordre du gain par euro et par jour, tant qu'elles tiennent dans le budget. En sont exclues :
+- les offres sans marge ;
+- les offres « trop belles » : achat sous la moitié du prix typique, ou plus de 60 % de marge. Ce sont souvent des annonces pas achetables.
+
+**Annonces pas vues** : par défaut, les annonces que le flux n'a pas vues sont ignorées, ce qui donne plus d'offres. Le réglage « estimées » est prudent. Les onglets « Trade-protect » et « Patterns rares » reprennent ceux de la page annonces.
+
+**Données lues :**
+- `skins-lite.json` : catalogue allégé, écrit par `SkinGap.java` avec les seuls champs utilisés, en colonnes et sans images. Il fait ~4 Mo, contre ~19 Mo pour `skins.json`. Si le fichier manque, la page lit `skins.json`.
+- `book.json`, `patterns.json` et `mes-annonces.json`. Ce dernier sert au badge « tu en as N en vente ».
+
+**Ce que la page demande au serveur (TradeLockServer) :**
+- les vignettes, à la demande, par `../img?n=` (redirection vers l'image Steam du catalogue) ;
+- la barre de navigation commune du site, `../site.js` ;
+- le bouton « Vérifier », `../api/verifier`.
+
 # Page « annonces » (`annonces.html`, novembre 2026)
+
+*Remplacée par la page « Affaires » le 01/12/2026. Le calcul décrit ci-dessous est toujours celui d'`annonces-core.js`.*
 
 Elle est accessible par le bouton « → annonces » de la page des prix. C'est une page statique du dépôt, copiée sur le VM à chaque exécution du workflow, à côté de `skingap.html`. Elle lit en relatif trois fichiers :
 - `skins.json` : le modèle de prix ;
