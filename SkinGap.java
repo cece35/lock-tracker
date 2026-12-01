@@ -1438,6 +1438,7 @@ public class SkinGap {
         <option value="auto">Auto (min, sauf si médiane plus basse)</option>
         <option value="median">Médiane des ventes</option>
         <option value="min">Min listé</option>
+        <option value="annonces">Annonces (revente visée du carnet)</option>
       </select>
     </div>
     <div class="grp" title="Prix d'achat utilisé pour l'écart et le ROI">
@@ -1539,6 +1540,11 @@ public class SkinGap {
     (<code>sort=price&order=asc</code>) et filtré sur le trade-protect ≤ 8 jours (<code>lock=8</code>), avec la phase des Doppler.
     Skins d'armes, couteaux et gants : usure (<code>exterior=</code>), StatTrak™/Souvenir, sans stickers/charms/nametag,
     couteau vanilla ou non. Stickers, caisses, charms, agents… : aucun de ces filtres.<br>
+    <b>Mode Annonces :</b> prix de revente visé de la page annonces (carnet d'annonces du VM, book.json, chargé
+    à la demande) en achetant le niveau de prix le moins cher : 1 centime sous l'annonce suivante ou sous le
+    plancher des annonces inconnues, plafonné au haut des ventes récentes, baissé si besoin pour vendre sous
+    48 h (annonces inconnues estimées ; si aucun prix ne vend sous 48 h, le prix visé est gardé et affiché
+    en pâle). Calculé même sans marge ; items à pattern exclus ; item absent du carnet = pas affiché.<br>
     <b>Prix de vente espéré :</b> calculé selon le mode choisi dans "Mode prix" (l'extension doit lire le
     champ <code>xf</code> de skins.json pour avoir le même "Très rapide") —
     <b>Très rapide</b> (par défaut) : part des <i>dernières ventes</i> (prix typique pondéré par récence et
@@ -1585,6 +1591,8 @@ public class SkinGap {
 """;
 
     static final String HTML_TEMPLATE_SCRIPT = """
+<!-- Cœur du calcul de la page annonces (mode prix « Annonces ») : window.AnnoncesCore -->
+<script src="annonces-core.js"></script>
 <script>
 const DATA = __DATA__;
 // Capturé pour comparaison au retour d'onglet (voir visibilitychange plus bas) — pas besoin
@@ -1602,7 +1610,7 @@ const PRICEDROPS_API = DASHBOARD_URL + "api/pricedrops";
 const EVENTS_URL = DASHBOARD_URL + "events";
 const overrides = {}; // n -> valeur manuelle du prix de vente espéré (brut, avant taxe)
 let volPeriod = "7";
-let priceMode = "veryfast"; // "veryfast" | "auto" | "median" | "min"  (mêmes modes que l'extension)
+let priceMode = "veryfast"; // "veryfast" | "auto" | "median" | "min" (mêmes modes que l'extension) | "annonces"
 let buyMode = "ask"; // "ask" : achat au Min tradable | "tp" : achat de l'offre la moins chère, trade-protect compris
 let sellMode = "tradable"; // "tradable" : revente après la protection | "tp" : revente tout de suite, sous trade-protect
 let tpDays = 7; // jours de protection restants de l'item revendu (mode "tp")
@@ -1655,7 +1663,7 @@ function loadFilters() {
 
 function applySavedFilters(f) {
   if (f.volPeriod !== undefined) volPeriod = f.volPeriod;
-  if (f.priceMode !== undefined) priceMode = ["veryfast", "auto", "median", "min"].includes(f.priceMode) ? f.priceMode : "veryfast";
+  if (f.priceMode !== undefined) priceMode = ["veryfast", "auto", "median", "min", "annonces"].includes(f.priceMode) ? f.priceMode : "veryfast";
   if (f.buyMode !== undefined) buyMode = ["ask", "tp"].includes(f.buyMode) ? f.buyMode : "ask";
   if (f.sellMode !== undefined) sellMode = ["tradable", "tp"].includes(f.sellMode) ? f.sellMode : "tradable";
   if (typeof f.tpDays === "number" && isFinite(f.tpDays)) tpDays = Math.max(0, Math.min(8, f.tpDays));
@@ -1884,8 +1892,47 @@ function sellOf(it) {
   return { price: t.price, prob: t.prob, why: parts.join(" · ") };
 }
 
+// Mode « Annonces » : revente visée de la page annonces (annonces-core.js, bestLot) avec le carnet d'annonces du VM
+// (book.json, ~16 Mo : chargé seulement dans ce mode). On achète le niveau de prix le moins cher (comme « Min
+// tradable ») et on garde le prix visé même sans marge (l'écart de la page le montre) et même si rien ne vend sous
+// 48 h (affiché en pâle). null = pas de revente visée (item absent du carnet, pattern, pas de ventes connues).
+let BOOK = null, BOOK_ERR = null, BOOK_LOADING = false, BOOK_CLOCK = null;
+const LOT_CACHE = new Map();
+function loadBook() {
+  if (BOOK_LOADING) return;
+  BOOK_LOADING = true;
+  fetch("book.json", { cache: "no-store" })
+    .then(r => { if (!r.ok) throw new Error("book.json : HTTP " + r.status); return r.json(); })
+    .then(b => { BOOK = b; BOOK_ERR = null; BOOK_CLOCK = AnnoncesCore.buildClock(b.hour_profile_utc, Date.now()); LOT_CACHE.clear(); })
+    .catch(e => { BOOK_ERR = e.message; })
+    .finally(() => { BOOK_LOADING = false; render(); });
+}
+function lotOf(it) {
+  if (!BOOK || typeof AnnoncesCore === "undefined") return null;
+  if (LOT_CACHE.has(it.n)) return LOT_CACHE.get(it.n);
+  const A = AnnoncesCore, b = BOOK.items[it.n];
+  const lot = !b || A.isPatternItem(it.n) ? null : A.bestLot(it, b, { minEur: 0, minPct: 0, horizonH: 48, budget: 0,
+    hc: BOOK.stats_hours_covered || 0, clock: BOOK_CLOCK, unknown: "estimate", firstLevel: true, anyMargin: true, keepSlow: true });
+  LOT_CACHE.set(it.n, lot);
+  return lot;
+}
+function lotWhy(l) {
+  const wall = l.wallKind === "connue" || l.wallKind === "api" ? "1 ct sous l'annonce suivante (" + l.wall.toFixed(2) + " €)"
+    : l.wallKind === "inconnues" ? "1 ct sous le plancher des annonces inconnues (" + l.wall.toFixed(2) + " €)"
+    : "aucune annonce au-dessus connue";
+  const h = x => !isFinite(x) ? "> 14 j" : x < 1 ? "< 1 h" : x < 48 ? "≈ " + Math.round(x) + " h" : "≈ " + Math.round(x / 24) + " j";
+  return "Revente visée de la page annonces : " + wall + (l.capped ? ", plafonnée au haut des ventes (" + l.cap.toFixed(2) + " €)" : "")
+    + (l.lowered ? ", baissée pour vendre sous 48 h" : l.Tk > 48 ? " (même plus bas, pas de vente sous 48 h)" : "") + " · " + l.k + " annonce(s) au prix le plus bas (" + l.levels[0].p.toFixed(2)
+    + " €) · 1re vente " + h(l.T1) + (l.k > 1 ? ", les " + l.k + " " + h(l.Tk) : "")
+    + (l.U >= 0.5 ? " · ≈ " + Math.round(l.U) + " annonce(s) inconnue(s) devant" : "");
+}
+
 function rawExpectedOf(it) {
   if (overrides[it.n] !== undefined) return { raw: overrides[it.n], usedMedian: false };
+  if (priceMode === "annonces") {
+    const l = lotOf(it);
+    return { raw: l ? l.R : null, usedMedian: false };
+  }
   const hasWm = it.wm !== null && it.wm !== undefined && it.wm > 0;
   if (priceMode === "median") {
     return hasWm ? { raw: it.wm, usedMedian: true } : { raw: it.ask, usedMedian: false };
@@ -1974,7 +2021,9 @@ function computeRows() {
 function render() {
   updateFiltersBtn();
   const rows = computeRows();
-  document.getElementById("count").textContent = rows.length + " item(s) correspondant(s)";
+  document.getElementById("count").textContent = rows.length + " item(s) correspondant(s)" + (priceMode !== "annonces" ? ""
+    : BOOK_LOADING ? " · chargement du carnet d'annonces…" : BOOK_ERR ? " · carnet d'annonces indisponible : " + BOOK_ERR
+    : BOOK ? " · carnet d'annonces du " + new Date(BOOK.generated).toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" }) : "");
   const tbody = document.getElementById("rows");
   tbody.innerHTML = "";
   const slice = rows.slice(0, shown);
@@ -2037,6 +2086,13 @@ function render() {
       span.title = "≈ " + Math.round(fast.prob * 100) + " % de chances de vente sous 48 h à ce prix · "
         + (r.it.xl || 0).toFixed(2) + " vente(s)/jour estimée(s) · " + fast.why + " — " + span.title;
       if (fast.prob < 0.5) span.style.opacity = "0.6"; // vente sous 48 h peu probable même à ce prix
+    }
+    if (priceMode === "annonces" && !isOverride) {
+      const l = lotOf(r.it);
+      if (l) {
+        span.title = lotWhy(l) + " — " + span.title;
+        if (l.T1 > 48) span.style.opacity = "0.6";   // 1re vente au-delà de 48 h même à ce prix
+      }
     }
     span.onclick = () => startEdit(r.it.n, r.rawMed, tdMed);
     tdMed.appendChild(span);
@@ -2238,7 +2294,11 @@ document.getElementById("volPeriod").addEventListener("click", (e) => {
   render(); saveFilters();
 });
 document.getElementById("sortSel").addEventListener("change", (e) => { sortMode = e.target.value; shown = PAGE; render(); saveFilters(); });
-document.getElementById("priceModeSel").addEventListener("change", (e) => { priceMode = e.target.value; shown = PAGE; render(); saveFilters(); });
+document.getElementById("priceModeSel").addEventListener("change", (e) => {
+  priceMode = e.target.value; shown = PAGE;
+  if (priceMode === "annonces" && !BOOK) loadBook();
+  render(); saveFilters();
+});
 document.getElementById("buySel").addEventListener("change", (e) => { buyMode = e.target.value; shown = PAGE; render(); saveFilters(); });
 document.getElementById("sellSel").addEventListener("change", (e) => { sellMode = e.target.value; shown = PAGE; render(); saveFilters(); });
 document.getElementById("tpDays").addEventListener("input", (e) => {
@@ -2497,6 +2557,7 @@ if (savedFilters) applySavedFilters(savedFilters);
 initCategories(savedFilters ? savedFilters.selectedCats : null);
 loadAlertedSkins();
 loadPriceDrops();
+if (priceMode === "annonces") loadBook();
 render();
 
 // Mise à jour en direct via SSE (même origine que le dashboard) : un "alerts" rafraîchit

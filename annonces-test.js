@@ -1,12 +1,10 @@
-// Tests du calcul de la page « annonces » (annonces.html) : node annonces-test.js
-// Le script de la page est extrait du HTML et exécuté sans DOM (seul le cœur du calcul tourne).
+// Tests du calcul des pages « annonces » et « prix » (mode Annonces) : node annonces-test.js
+// Le cœur du calcul (annonces-core.js, sans DOM) est exécuté seul.
 const fs = require("fs");
 const vm = require("vm");
 const assert = require("assert");
 
-const html = fs.readFileSync(__dirname + "/annonces.html", "utf8");
-const from = html.lastIndexOf("<script>") + 8;                 // le script de la page (la calculatrice est un <script src>)
-const code = html.slice(from, html.indexOf("</script>", from));
+const code = fs.readFileSync(__dirname + "/annonces-core.js", "utf8");
 const sandbox = { module: { exports: {} }, URLSearchParams, Float64Array, Math, Date, Object, Number, isFinite };
 vm.runInNewContext(code, sandbox);
 const A = sandbox.module.exports;
@@ -441,6 +439,27 @@ test("vérifier : texte du résultat (une annonce, plusieurs, flux coupé)", () 
   assert.strictEqual(A.verifUnitTxt({ st: "relisted", p: 1234 }, now), "remise à 12.34 €");
   assert.strictEqual(A.verifUnitTxt({ st: "gone" }, now), "plus sur l'API");
   assert.strictEqual(A.verifUnitTxt({ st: "listed" }, now), "en vente");
+});
+
+test("page des prix (mode Annonces) : niveau le moins cher seul, revente visée même sans marge", () => {
+  const one = A.bestLot(item(), example(), ctx({ firstLevel: true, anyMargin: true, minEur: 0, minPct: 0 }));
+  assert.ok(one, "aucune revente visée");
+  assert.strictEqual(one.k, 5);                     // les 5 annonces à 3 € seulement
+  near(one.R, 3.49, 1e-9, "1 ct sous le niveau suivant (3,50 €)");
+  // 3 € puis 3,01 € : aucune marge possible ; la page des annonces n'affiche rien, la page des prix garde 3,00 €
+  const b = Object.assign(example(), { q_t: 3, known_t: 3, tradable: L(3, 3.01, 9) });
+  assert.strictEqual(A.bestLot(item(), b, ctx({ firstLevel: true })), null);
+  const r = A.bestLot(item(), b, ctx({ firstLevel: true, anyMargin: true, minEur: 0, minPct: 0 }));
+  assert.ok(r, "revente visée attendue même à perte");
+  near(r.R, 3.00, 1e-9, "revente visée");
+  assert.ok(r.gain < 0, "gain négatif");
+  // lot trop lent pour 48 h même à 0,01 € : rien sur la page des annonces, prix visé gardé pour la page des prix
+  const slow = Object.assign(example(), { sales_t_7d: 0, sale_p10_p50_p90_7d: [null, null, null] });
+  const itS = item({ xl: 0.05 });
+  assert.strictEqual(A.bestLot(itS, slow, ctx({ firstLevel: true, anyMargin: true, minEur: 0, minPct: 0 })), null);
+  const k = A.bestLot(itS, slow, ctx({ firstLevel: true, anyMargin: true, keepSlow: true, minEur: 0, minPct: 0 }));
+  assert.ok(k && k.Tk > 48 && !k.lowered, "prix visé gardé, délai > 48 h");
+  near(k.R, 3.49, 1e-9, "1 ct sous le niveau suivant");
 });
 
 console.log(n + " tests OK");
