@@ -77,7 +77,9 @@ jobs:
           # pas casser le workflow tant que les secrets ne sont pas encore en place.
           # annonces.html : page statique du dépôt (lots d'annonces + offres trade-protect), qui lit
           # skins.json et book.json (carnet d'annonces du VM, lien dans le même dossier) en relatif.
-          FILES="skingap.html skins.json annonces.html"
+          # annonces-core.js : cœur du calcul de la page annonces, aussi chargé par skingap.html (mode prix
+          # « Annonces ») ; installé en premier pour que les pages ne le trouvent jamais absent.
+          FILES="annonces-core.js skingap.html skins.json annonces.html"
           [ -f account-stats.json ] && FILES="$FILES account-stats.json"
 
           # ConnectTimeout : un VM qui ne répond pas faisait pendre le job jusqu'au
@@ -86,6 +88,8 @@ jobs:
           scp $SSH_OPTS $FILES \
             "${{ secrets.VM_USER }}@${{ secrets.VM_HOST }}:~/"
           ssh $SSH_OPTS "${{ secrets.VM_USER }}@${{ secrets.VM_HOST }}" '
+            sudo mv ~/annonces-core.js /opt/tradelock/server/static/annonces-core.js &&
+            sudo chown tradelock:tradelock /opt/tradelock/server/static/annonces-core.js &&
             sudo mv ~/skingap.html /opt/tradelock/server/static/skingap.html &&
             sudo mv ~/skins.json /opt/tradelock/server/static/skins.json &&
             sudo mv ~/annonces.html /opt/tradelock/server/static/annonces.html &&
@@ -94,7 +98,7 @@ jobs:
               sudo chown tradelock:tradelock /opt/tradelock/server/static/account-stats.json
             fi &&
             sudo chown tradelock:tradelock /opt/tradelock/server/static/skingap.html /opt/tradelock/server/static/skins.json /opt/tradelock/server/static/annonces.html &&
-            echo "OK — skingap.html, skins.json, annonces.html (et account-stats.json si présent) mis à jour sur le VM."
+            echo "OK — annonces-core.js, skingap.html, skins.json, annonces.html (et account-stats.json si présent) mis à jour sur le VM."
           '
 
       - name: Photo du marché toutes les 5 min (sur le VM)
