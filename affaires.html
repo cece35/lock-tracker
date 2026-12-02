@@ -224,7 +224,7 @@
 
   <div class="filters hidden" id="filters">
     <!-- Offres -->
-    <div class="f only-offres"><label for="budget">Budget (vide = ton solde Skinport)</label>
+    <div class="f only-offres"><label for="budget">Budget (vide = ton solde Revolut)</label>
       <div class="row"><input type="number" id="budget" min="0" step="10" inputmode="decimal" placeholder="ton solde"><span>€</span></div></div>
     <div class="f not-pat"><label for="minEur">Gain minimum par offre</label>
       <div class="row"><input type="number" id="minEur" min="0" step="0.1" inputmode="decimal"><span>€</span></div></div>
@@ -333,7 +333,7 @@
   const HASH_TAB = { "#tp": "tp", "#patterns": "pat", "#offres": "offres" };
   if (HASH_TAB[location.hash]) S.tab = HASH_TAB[location.hash];
   if (!SORTS[S.tab]) S.tab = DEFAULTS.tab;
-  // Budget = ton solde Skinport par défaut (demande du 02/12/2026) ; un montant saisi le remplace, vide = solde.
+  // Budget = ton solde (compte Revolut, voir balanceInfo) par défaut (demande du 02/12/2026) ; un montant saisi le remplace, vide = solde.
   if (S.budgetV !== 2) { S.budget = null; S.budgetV = 2; }
   function save() { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) {} }
 
@@ -444,22 +444,20 @@
   }
 
   // ---------------------------------------------------------------- calcul
-  // Solde Skinport : celui de l'API s'il arrive un jour dans account-stats.json (l'API du solde répond 500 le 02/12),
-  // sinon le solde donné par l'utilisateur (../api/solde : montant et heure) tenu à jour avec l'historique du compte
-  // (account-stats.json, toutes les 5 min) : + ventes créditées et remboursements, − achats payés, retraits et ventes
-  // reprises, après l'heure où il a été donné. Tous les paiements Skinport passent par ce solde.
+  // Solde = celui du compte Revolut de l'utilisateur (précisé le 02/12/2026) : les achats Skinport sont payés avec et les
+  // retraits Skinport y arrivent. Donné par l'utilisateur (../api/solde : montant et heure), puis tenu à jour avec
+  // l'historique du compte Skinport (account-stats.json, toutes les 5 min) après l'heure où il a été donné :
+  // + retraits terminés, − achats payés. Les ventes, remboursements et reprises restent sur le solde Skinport : pas comptés.
   function balanceInfo() {
-    const b = ACC && ACC.balance;
-    if (b && typeof b.current === "number" && b.current > 0) return { eur: b.current, src: "api", pending: b.pending || 0 };
     if (!SOLDE) return null;
     let plus = 0, minus = 0, nPlus = 0, nMinus = 0, pending = 0;
     for (const t of (ACC && ACC.tx) || []) {
       const at = Date.parse((t.kind === "achat" ? t.updated_at || t.created_at : t.created_at || t.updated_at) || "");
       if (!(at > SOLDE.t)) continue;
       const a = Number(t.amount) || 0, st = t.status;
-      if (t.kind === "vente" && st === "complete" || t.kind === "remboursement") { plus += a; nPlus++; }
-      else if (t.kind === "vente-attente") pending += a;
-      else if (t.kind === "achat" && st === "complete" || t.kind === "reprise" || t.kind === "retrait" && st !== "canceled" && st !== "failed") { minus += a; nMinus++; }
+      if (t.kind === "retrait" && st === "complete") { plus += a; nPlus++; }
+      else if (t.kind === "retrait" && st !== "canceled" && st !== "failed") pending += a;
+      else if (t.kind === "achat" && st === "complete") { minus += a; nMinus++; }
     }
     return { eur: Math.max(0, Math.round((SOLDE.eur + plus - minus) * 100) / 100), src: "calc", base: SOLDE.eur, t: SOLDE.t,
       plus, minus, nPlus, nMinus, pending };
@@ -467,7 +465,7 @@
   const budgetOf = () => S.budget !== null && S.budget !== undefined ? S.budget : BAL ? BAL.eur : null;
   async function setSolde() {
     const cur = BAL ? BAL.eur : "";
-    const v = window.prompt("Ton solde Skinport actuel, en euros (ce que la page Skinport affiche) :", cur === "" ? "" : String(cur).replace(".", ","));
+    const v = window.prompt("Ton solde Revolut actuel, en euros :", cur === "" ? "" : String(cur).replace(".", ","));
     if (v === null) return;
     const val = Number(String(v).replace(/\s/g, "").replace("€", "").replace(",", "."));
     if (!(val >= 0)) { window.alert("Montant illisible : " + v); return; }
@@ -1053,18 +1051,17 @@
 
   function soldeNote() {
     if (!BAL) return null;
-    if (BAL.src === "api") return "Solde Skinport d'après l'API" + (BAL.pending ? " (+ " + eur(BAL.pending) + " en attente)" : "") + ".";
     const parts = ["Solde " + eur(BAL.eur) + " : " + eur(BAL.base) + " donné " + fmtWhen(BAL.t, Date.now())];
-    if (BAL.nPlus) parts.push("+ " + eur(BAL.plus) + " (" + BAL.nPlus + " vente" + (BAL.nPlus > 1 ? "s" : "") + " créditée" + (BAL.nPlus > 1 ? "s" : "") + ")");
-    if (BAL.nMinus) parts.push("− " + eur(BAL.minus) + " (" + BAL.nMinus + " achat" + (BAL.nMinus > 1 ? "s" : "") + " ou retrait" + (BAL.nMinus > 1 ? "s" : "") + ")");
-    if (BAL.pending) parts.push(eur(BAL.pending) + " de ventes en attente pas comptées");
+    if (BAL.nPlus) parts.push("+ " + eur(BAL.plus) + " (" + BAL.nPlus +  " retrait" + (BAL.nPlus > 1 ? "s" : "") + " Skinport arrivé" + (BAL.nPlus > 1 ? "s" : "") + ")");
+    if (BAL.nMinus) parts.push("− " + eur(BAL.minus) + " (" + BAL.nMinus +  " achat" + (BAL.nMinus > 1 ? "s" : "") + " payé" + (BAL.nMinus > 1 ? "s" : "") + ")");
+    if (BAL.pending) parts.push(eur(BAL.pending) + " de retrait en cours, compté à l'arrivée");
     return parts.join(" ") + ", d'après l'historique du compte (mis à jour toutes les 5 min).";
   }
   function soldeBtn(label) {
     const b = el("button", "btn small", label);
     b.type = "button";
     b.onclick = e => { e.stopPropagation(); setSolde(); };
-    b.title = "Donner le solde affiché sur Skinport : la page le tient ensuite à jour avec tes ventes, achats et retraits";
+    b.title = "Donner le solde de ton compte Revolut : la page le tient ensuite à jour avec tes achats Skinport (−) et tes retraits Skinport (+)";
     return b;
   }
   function renderPlan() {
@@ -1074,7 +1071,7 @@
     box.innerHTML = "";
     if (!PLAN) {
       const head = el("div", "plan-head");
-      head.appendChild(el("span", "plan-title", "Ton solde Skinport"));
+      head.appendChild(el("span", "plan-title", "Ton solde Revolut"));
       head.appendChild(el("span", "plan-kpis", "pas encore connu : donne-le une fois, la page le tient ensuite à jour"));
       head.appendChild(soldeBtn("Indiquer mon solde"));
       box.appendChild(head);
@@ -1120,7 +1117,7 @@
     if (S.budget === null && (open || !PLAN.pick.length)) {
       const n = el("div", "plan-note");
       if (sn) n.append(sn + " ");
-      n.appendChild(soldeBtn(BAL && BAL.src === "api" ? "✎ corriger" : "✎ corriger le solde"));
+      n.appendChild(soldeBtn("✎ corriger le solde"));
       box.appendChild(n);
     }
   }
