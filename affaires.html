@@ -224,8 +224,8 @@
 
   <div class="filters hidden" id="filters">
     <!-- Offres -->
-    <div class="f only-offres"><label for="budget">Budget disponible</label>
-      <div class="row"><input type="number" id="budget" min="0" step="10" inputmode="decimal" placeholder="illimité"><span>€</span></div></div>
+    <div class="f only-offres"><label for="budget">Budget (vide = ton solde Skinport)</label>
+      <div class="row"><input type="number" id="budget" min="0" step="10" inputmode="decimal" placeholder="ton solde"><span>€</span></div></div>
     <div class="f not-pat"><label for="minEur">Gain minimum par offre</label>
       <div class="row"><input type="number" id="minEur" min="0" step="0.1" inputmode="decimal"><span>€</span></div></div>
     <div class="f not-pat"><label for="minPct">Marge minimum par annonce</label>
@@ -311,7 +311,7 @@
 
   // ---------------------------------------------------------------- réglages
   const KEY = "skingap_affaires_v1";
-  const DEFAULTS = { tab: "offres", budget: 500, minEur: 0.5, minPct: 3, horizon: 48, minLam: null, priceMin: null, priceMax: null,
+  const DEFAULTS = { tab: "offres", budget: null, budgetV: 2, minEur: 0.5, minPct: 3, horizon: 48, minLam: null, priceMin: null, priceMax: null,
     unknown: "ignore", type: "all", cat: "", search: "", onlyNew: false, showAll: false, sortOff: "perday",
     z: 1, maxDays: 8, tpProb: 50, tpSell: "after", sortTp: "gap", patFam: "", patSt: "all", patLock: "all", sortPat: "recent",
     planOpen: null };    // liste de la sélection dépliée ; null = dépliée sur PC, repliée sur téléphone
@@ -333,6 +333,8 @@
   const HASH_TAB = { "#tp": "tp", "#patterns": "pat", "#offres": "offres" };
   if (HASH_TAB[location.hash]) S.tab = HASH_TAB[location.hash];
   if (!SORTS[S.tab]) S.tab = DEFAULTS.tab;
+  // Budget = ton solde Skinport par défaut (demande du 02/12/2026) ; un montant saisi le remplace, vide = solde.
+  if (S.budgetV !== 2) { S.budget = null; S.budgetV = 2; }
   function save() { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) {} }
 
   // ---------------------------------------------------------------- outils
@@ -386,7 +388,7 @@
 
   // ---------------------------------------------------------------- données
   let CAT = null, CAT_T = 0, BY_NAME = new Map(), BOOK = null, CLOCK = null, CLOCK_T = 0, PAT = null, PAT_ERR = null;
-  let MINE = new Map(), loading = false, dataErr = null;
+  let MINE = new Map(), loading = false, dataErr = null, SOLDE = null, ACC = null, ACC_T = 0, BAL = null;
   async function fetchJson(url) {
     const r = await fetch(url, { cache: "no-store" });
     if (!r.ok) throw new Error(url + " : HTTP " + r.status);
@@ -409,6 +411,8 @@
       const needCat = !CAT || Date.now() - CAT_T > 10 * 60e3;
       const side = [
         fetchJson("patterns.json").then(d => { PAT = d; PAT_ERR = null; }, e => { PAT_ERR = e.message; }),
+        fetchJson("../api/solde").then(d => { SOLDE = d && typeof d.eur === "number" ? d : null; }, () => {}),
+        Date.now() - ACC_T > 4 * 60e3 ? fetchJson("account-stats.json").then(d => { ACC = d; ACC_T = Date.now(); }, () => {}) : null,
         fetchJson("mes-annonces.json").then(d => {
           const m = new Map();
           for (const r of d.listings || []) { const e = m.get(r.k) || { n: 0, p: [] }; e.n++; e.p.push(r.p / 100); m.set(r.k, e); }
@@ -440,6 +444,43 @@
   }
 
   // ---------------------------------------------------------------- calcul
+  // Solde Skinport : celui de l'API s'il arrive un jour dans account-stats.json (l'API du solde répond 500 le 02/12),
+  // sinon le solde donné par l'utilisateur (../api/solde : montant et heure) tenu à jour avec l'historique du compte
+  // (account-stats.json, toutes les 5 min) : + ventes créditées et remboursements, − achats payés, retraits et ventes
+  // reprises, après l'heure où il a été donné. Tous les paiements Skinport passent par ce solde.
+  function balanceInfo() {
+    const b = ACC && ACC.balance;
+    if (b && typeof b.current === "number" && b.current > 0) return { eur: b.current, src: "api", pending: b.pending || 0 };
+    if (!SOLDE) return null;
+    let plus = 0, minus = 0, nPlus = 0, nMinus = 0, pending = 0;
+    for (const t of (ACC && ACC.tx) || []) {
+      const at = Date.parse((t.kind === "achat" ? t.updated_at || t.created_at : t.created_at || t.updated_at) || "");
+      if (!(at > SOLDE.t)) continue;
+      const a = Number(t.amount) || 0, st = t.status;
+      if (t.kind === "vente" && st === "complete" || t.kind === "remboursement") { plus += a; nPlus++; }
+      else if (t.kind === "vente-attente") pending += a;
+      else if (t.kind === "achat" && st === "complete" || t.kind === "reprise" || t.kind === "retrait" && st !== "canceled" && st !== "failed") { minus += a; nMinus++; }
+    }
+    return { eur: Math.max(0, Math.round((SOLDE.eur + plus - minus) * 100) / 100), src: "calc", base: SOLDE.eur, t: SOLDE.t,
+      plus, minus, nPlus, nMinus, pending };
+  }
+  const budgetOf = () => S.budget !== null && S.budget !== undefined ? S.budget : BAL ? BAL.eur : null;
+  async function setSolde() {
+    const cur = BAL ? BAL.eur : "";
+    const v = window.prompt("Ton solde Skinport actuel, en euros (ce que la page Skinport affiche) :", cur === "" ? "" : String(cur).replace(".", ","));
+    if (v === null) return;
+    const val = Number(String(v).replace(/\s/g, "").replace("€", "").replace(",", "."));
+    if (!(val >= 0)) { window.alert("Montant illisible : " + v); return; }
+    try {
+      const r = await fetch("../api/solde", { method: "POST", cache: "no-store", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ eur: val }) });
+      const d = await r.json();
+      if (!r.ok) throw new Error(d && d.error ? d.error : "HTTP " + r.status);
+      SOLDE = d;
+      if (S.budget !== null) { S.budget = null; save(); syncControls(); }
+      recompute();
+    } catch (e) { window.alert("Solde pas enregistré : " + e.message); }
+  }
+
   function passCommon(it) {
     if (S.search) { const q = S.search.toLowerCase().trim(); if (q && !it.n.toLowerCase().includes(q)) return false; }
     if (S.type !== "all" && itemType(it.n) !== S.type) return false;
@@ -449,7 +490,7 @@
   const priceOk = (lo, hi) => !(S.priceMin !== null && lo < S.priceMin - 1e-9) && !(S.priceMax !== null && hi > S.priceMax + 1e-9);
 
   function computeOffers() {
-    const ctx = { minEur: S.minEur || 0, minPct: S.minPct || 0, horizonH: S.horizon, budget: S.budget || 0,
+    const ctx = { minEur: S.minEur || 0, minPct: S.minPct || 0, horizonH: S.horizon, budget: budgetOf() || 0,
       hc: BOOK.stats_hours_covered || 0, clock: CLOCK, unknown: S.unknown };
     const loose = Object.assign({}, ctx, { firstLevel: true, anyMargin: true, keepSlow: true });
     const now = Date.now(), out = [];
@@ -510,7 +551,7 @@
 
   // Sélection : les offres qui rapportent le plus par euro et par jour, ajoutées tant qu'elles tiennent dans le budget.
   function planOf(rows) {
-    const budget = S.budget || 0;
+    const budget = budgetOf() || 0;
     if (!(budget > 0)) return null;
     const cand = rows.filter(r => !r.weak && !r.odd && !r.unstable && r.lot.gain > 0 && isFinite(r.lot.Tk)).sort((a, c) => c.roiDay - a.roiDay);
     let left = budget;
@@ -571,6 +612,7 @@
   const offerSig = r => r.lot.units.map(u => Math.round(u.p * 100)).join(",");
   function recompute() {
     if (!BOOK || !CAT) { renderStatus(); return; }
+    BAL = balanceInfo();
     LISTS = { offres: computeOffers(), tp: computeTp(), pat: computePat() };
     // filtres changés depuis : nouvelle référence, sans comparaison (le changement viendrait des filtres, pas de la photo)
     const fsig = JSON.stringify([S.budget, S.minEur, S.minPct, S.horizon, S.minLam, S.priceMin, S.priceMax, S.unknown, S.type, S.cat,
@@ -1009,17 +1051,42 @@
     return card;
   }
 
+  function soldeNote() {
+    if (!BAL) return null;
+    if (BAL.src === "api") return "Solde Skinport d'après l'API" + (BAL.pending ? " (+ " + eur(BAL.pending) + " en attente)" : "") + ".";
+    const parts = ["Solde " + eur(BAL.eur) + " : " + eur(BAL.base) + " donné " + fmtWhen(BAL.t, Date.now())];
+    if (BAL.nPlus) parts.push("+ " + eur(BAL.plus) + " (" + BAL.nPlus + " vente" + (BAL.nPlus > 1 ? "s" : "") + " créditée" + (BAL.nPlus > 1 ? "s" : "") + ")");
+    if (BAL.nMinus) parts.push("− " + eur(BAL.minus) + " (" + BAL.nMinus + " achat" + (BAL.nMinus > 1 ? "s" : "") + " ou retrait" + (BAL.nMinus > 1 ? "s" : "") + ")");
+    if (BAL.pending) parts.push(eur(BAL.pending) + " de ventes en attente pas comptées");
+    return parts.join(" ") + ", d'après l'historique du compte (mis à jour toutes les 5 min).";
+  }
+  function soldeBtn(label) {
+    const b = el("button", "btn small", label);
+    b.type = "button";
+    b.onclick = e => { e.stopPropagation(); setSolde(); };
+    b.title = "Donner le solde affiché sur Skinport : la page le tient ensuite à jour avec tes ventes, achats et retraits";
+    return b;
+  }
   function renderPlan() {
     const box = $("plan");
-    if (S.tab !== "offres" || !PLAN) { box.classList.add("hidden"); return; }
+    if (S.tab !== "offres") { box.classList.add("hidden"); return; }
     box.classList.remove("hidden");
     box.innerHTML = "";
+    if (!PLAN) {
+      const head = el("div", "plan-head");
+      head.appendChild(el("span", "plan-title", "Ton solde Skinport"));
+      head.appendChild(el("span", "plan-kpis", "pas encore connu : donne-le une fois, la page le tient ensuite à jour"));
+      head.appendChild(soldeBtn("Indiquer mon solde"));
+      box.appendChild(head);
+      return;
+    }
     const narrow = window.matchMedia && matchMedia("(max-width: 759px)").matches;
     const open = S.planOpen === null ? !narrow : S.planOpen;
     const head = el("div", "plan-head");
     head.title = open ? "Replier la liste" : "Voir les offres choisies";
     head.onclick = () => { S.planOpen = !open; save(); renderPlan(); };
-    head.appendChild(el("span", "plan-title", "Sélection pour " + eur(PLAN.budget).replace(",00", "")));
+    head.appendChild(el("span", "plan-title", (S.budget === null ? "Sélection pour ton solde : " : "Sélection pour ") + eur(PLAN.budget)
+      + (S.budget === null ? "" : " (budget saisi)")));
     const k = el("div", "plan-kpis");
     if (!PLAN.pick.length) {
       k.appendChild(el("span", "", PLAN.cand ? "aucune offre rentable ne tient dans ce budget" : "aucune offre rentable avec ces réglages pour l'instant"));
@@ -1047,7 +1114,15 @@
       if (PLAN.pick.length > 12) list.appendChild(el("div", "plan-note", "+ " + (PLAN.pick.length - 12) + " autres (marquées ★ dans la liste)"));
       box.appendChild(list);
     }
-    if (open || !PLAN.pick.length) box.appendChild(el("div", "plan-note", "Les offres qui rapportent le plus par euro et par jour, ajoutées tant qu'elles tiennent dans le budget (réglable dans les filtres), marquées ★ dans la liste. Revois chaque annonce sur Skinport avant d'acheter."));
+    if (open || !PLAN.pick.length) box.appendChild(el("div", "plan-note", "Les offres qui rapportent le plus par euro et par jour, ajoutées tant qu'elles tiennent dans "
+      + (S.budget === null ? "ton solde" : "le budget saisi") + ", marquées ★ dans la liste. Revois chaque annonce sur Skinport avant d'acheter."));
+    const sn = soldeNote();
+    if (S.budget === null && (open || !PLAN.pick.length)) {
+      const n = el("div", "plan-note");
+      if (sn) n.append(sn + " ");
+      n.appendChild(soldeBtn(BAL && BAL.src === "api" ? "✎ corriger" : "✎ corriger le solde"));
+      box.appendChild(n);
+    }
   }
 
   function emptyState() {
@@ -1105,7 +1180,7 @@
     const c = [];
     const add = (label, value, key) => c.push([label, value, key]);
     if (S.tab === "offres") {
-      add("budget", S.budget ? eur(S.budget).replace(",00", "") : "illimité", "budget");
+      add("budget", S.budget !== null ? eur(S.budget) + " (saisi)" : BAL ? "solde " + eur(BAL.eur) : "solde inconnu", "budget");
       add("gain ≥", eur(S.minEur || 0), "minEur");
       add("marge ≥", num(S.minPct || 0) + " %", "minPct");
       add("revendu en", hz(S.horizon), "horizon");
@@ -1142,6 +1217,7 @@
 
   function render() {
     renderStatus();
+    $("budget").placeholder = BAL ? "solde " + eur(BAL.eur) : "ton solde";
     document.querySelectorAll("#tabs button").forEach(b => { const on = b.dataset.t === S.tab; b.classList.toggle("on", on); b.setAttribute("aria-selected", on); });
     document.querySelectorAll(".only-offres").forEach(e => e.classList.toggle("hidden", S.tab !== "offres"));
     document.querySelectorAll(".only-tp").forEach(e => e.classList.toggle("hidden", S.tab !== "tp"));
@@ -1212,7 +1288,7 @@
   $("filtersBtn").onclick = () => openFilters($("filters").classList.contains("hidden"));
   $("closeFilters").onclick = () => openFilters(false);
   $("resetFilters").onclick = () => {
-    const keep = { tab: S.tab, search: S.search, sortOff: S.sortOff, sortTp: S.sortTp, sortPat: S.sortPat };
+    const keep = { tab: S.tab, search: S.search, sortOff: S.sortOff, sortTp: S.sortTp, sortPat: S.sortPat, planOpen: S.planOpen };
     S = Object.assign({}, DEFAULTS, keep); syncControls(); changed();
   };
   $("more").onclick = () => { shown += PAGE; renderList(); };

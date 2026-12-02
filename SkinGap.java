@@ -232,17 +232,32 @@ public class SkinGap {
     // encore réglées par le prestataire de paiement, held = ventes d'items encore sous trade
     // protection (bloquées jusqu'à la fin de la protection). Renvoie null si indisponible
     // (compte sans compte vendeur -> 400 validation_error, ou endpoint en erreur) : non bloquant.
+    // 02/12/2026 : il répondait 500 à chaque passage avec ?currency=EUR (la page Affaires tient alors le solde à jour à
+    // partir du solde donné par l'utilisateur et de l'historique) : on essaie aussi sans paramètre, et on écrit le début
+    // de la réponse d'erreur (message de l'API, sans secret) pour comprendre.
     @SuppressWarnings("unchecked")
     static Map<String, Object> fetchBalance(HttpClient client, String authHeader) {
-        try {
-            Map<String, Object> resp = (Map<String, Object>) new JsonParser(fetchUrlAuth(client,
-                    "https://api.skinport.com/v1/account/balance?currency=EUR", authHeader)).parse();
-            Object data = resp.get("data");
-            return data instanceof Map ? (Map<String, Object>) data : null;
-        } catch (Exception e) {
-            System.err.println("Solde du compte indisponible : " + e.getMessage());
-            return null;
+        for (String url : new String[] { "https://api.skinport.com/v1/account/balance",
+                                         "https://api.skinport.com/v1/account/balance?currency=EUR" }) {
+            try {
+                HttpRequest request = HttpRequest.newBuilder().uri(URI.create(url)).header("Authorization", authHeader).GET().build();
+                HttpResponse<String> r = client.send(request, HttpResponse.BodyHandlers.ofString());
+                String body = r.body() == null ? "" : r.body();
+                String head = body.substring(0, Math.min(200, body.length())).replaceAll("\\s+", " ");
+                if (r.statusCode() != 200) {
+                    System.err.println("Solde du compte indisponible (" + url.substring(url.indexOf("/v1/")) + ") : HTTP " + r.statusCode() + " " + head);
+                    continue;
+                }
+                Map<String, Object> resp = (Map<String, Object>) new JsonParser(body).parse();
+                Object data = resp.get("data");
+                if (data instanceof Map) return (Map<String, Object>) data;
+                if (resp.get("current") != null) return resp;
+                System.err.println("Solde du compte : réponse inattendue " + head);
+            } catch (Exception e) {
+                System.err.println("Solde du compte indisponible : " + e.getMessage());
+            }
         }
+        return null;
     }
 
     // Un achat ne compte que s'il a été PAYÉ. L'API liste aussi les commandes réservées puis
