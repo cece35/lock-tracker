@@ -965,12 +965,13 @@ Pour chaque skin, la page essaie d'acheter les k annonces les moins chères.
 - Elle est plafonnée au haut des ventes récentes ramenées au float du lot (voir « Prix de référence et float » ci-dessous). Avec moins de 5 ventes tradables en 7 jours, le plafond est le prix « Très rapide » sans concurrent.
 - Pour les items sans float (caisses, stickers, agents…), elle ne dépasse pas non plus le plafond de prix de Skinport : 2 × le prix suggéré, 3 × à partir de 1,50 €.
 - Si le lot ne part pas dans le délai, la revente est baissée tant que la marge tient.
+- **Annonce suivante pas vue dans le flux** (16/12/2026) : s'il reste des annonces inconnues sans plancher connu au-dessus du lot, la revente ne part que si elle reste la moins chère. Probabilité estimée par `NEXT_UNK` (`annonces-core.js`), d'après 1 754 achats de l'annonce la moins chère rejoués sur le flux avec les photos de l'API toutes les 5 min (07–15/12). Juste après l'achat, une autre annonce est au même prix dans 17 à 63 % des cas (vendeurs en gros, prix alignés). Sinon, l'annonce suivante est à quelques % du min (min au prix des ventes) ou un peu sous la médiane des ventes (min bradé). La table donne la part d'égalités et 5 quantiles, par décote du min et par nombre d'annonces. Chance de vendre = (chance de rester la moins chère) × (chance de partir en tête), une revente dépassée étant comptée invendue (prudent). Vérifié du 12 au 15/12 avec une table apprise du 07 au 11/12 : 18 / 39 / 59 / 79 % prévus, 19 / 40 / 56 / 74 % observés. Le 16/12 à 13 h 40, 28 des 30 offres de la page supposaient, sans le savoir, que l'annonce suivante était bien plus chère. Parmi elles, les 4 à +10 € revendaient au plafond, 8 à 19 % au-dessus du prix de référence. Avec cette règle, 26 disparaissent et 2 sont revendues moins cher ; il reste 4 offres.
 
 **Délai de vente** (16/12/2026) : modèle appris sur le flux, décrit au-dessus de `DELAI` dans `annonces-core.js` et repris par les notifs du VM (`delai.py`). Variables : ventes tradables par jour, prix par rapport au prix de référence, position du float dans son usure, écart avec l'annonce suivante, nouvelles annonces moins chères attendues, catégorie, heure.
 
 Deux sortes d'annonces passent devant nous :
 - les nouvelles annonces moins chères attendues (rythme mesuré dans le flux) ;
-- les annonces inconnues moins chères, estimées d'après l'API. La moitié des annonces coûte moins que la médiane, réparties entre le min et la médiane. Un réglage permet de les ignorer.
+- les annonces inconnues moins chères, estimées d'après l'API, en mode « toutes estimées » (très prudent). La moitié des annonces coûte moins que la médiane, réparties entre le min et la médiane. Par défaut, seule l'annonce suivante est estimée (voir au-dessus).
 
 **Choix du lot** : le k qui maximise le gain total, avec la marge minimale (en € et en %, après commission) sur chaque annonce, le délai (24 ou 48 h) et le budget.
 
