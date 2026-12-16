@@ -1963,9 +1963,10 @@ function lotWhy(l) {
     : l.wallKind === "inconnues" ? "1 ct sous le plancher des annonces inconnues (" + l.wall.toFixed(2) + " €)"
     : "aucune annonce au-dessus connue";
   const h = x => !isFinite(x) ? "> 14 j" : x < 1 ? "< 1 h" : x < 48 ? "≈ " + Math.round(x) + " h" : "≈ " + Math.round(x / 24) + " j";
-  return "Revente visée de la page annonces : " + wall + (l.capped ? ", plafonnée au haut des ventes (" + l.cap.toFixed(2) + " €)" : "")
+  return "Revente visée de la page annonces : " + wall + (l.capped ? (l.capSp ? ", plafond de Skinport (" + l.capSp.mult + " × le prix suggéré, "
+      + l.capSp.sp.toFixed(2) + " €)" : ", plafonnée au haut des ventes (" + l.cap.toFixed(2) + " €)") : "")
     + (l.lowered ? ", baissée pour vendre sous 48 h" : l.Tk > 48 ? " (même plus bas, pas de vente sous 48 h)" : "") + " · " + l.k + " annonce(s) au prix le plus bas (" + l.levels[0].p.toFixed(2)
-    + " €) · 1re vente " + h(l.T1) + (l.k > 1 ? ", les " + l.k + " " + h(l.Tk) : "")
+    + " €) · 1re vente " + h(l.T1) + (l.k > 1 ? ", les " + l.k + " " + h(l.Tk) : "") + " (délais médians)"
     + (l.U >= 0.5 ? " · ≈ " + Math.round(l.U) + " annonce(s) inconnue(s) devant" : "");
 }
 

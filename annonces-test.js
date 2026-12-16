@@ -13,7 +13,10 @@ let n = 0;
 function test(name, fn) { fn(); n++; console.log("OK   " + name); }
 const near = (a, b, eps, msg) => assert.ok(Math.abs(a - b) <= (eps ?? 1e-6), (msg || "") + " : " + a + " ≠ " + b);
 const flat = A.buildClock(new Array(24).fill(1), Date.UTC(2026, 10, 20, 12));
-const ctx = (o) => Object.assign({ minEur: 0.5, minPct: 5, horizonH: 48, budget: 0, hc: 0, clock: flat }, o);
+// Heure fixe (20/11 12:00 UTC) : les délais dépendent de l'heure (activité), pas de celle où les tests tournent.
+const T0 = Date.UTC(2026, 10, 20, 12);
+const ctx = (o) => Object.assign({ minEur: 0.5, minPct: 5, horizonH: 48, budget: 0, hc: 0, nowMs: T0 }, o);
+const dctx = (o) => Object.assign({ hc: 0, nowMs: T0 }, o);
 const item = (o) => Object.assign({ n: "AK-47 | Test (Field-Tested)", p: "https://skinport.com/market?item=x&cat=Rifle",
   xl: 40, xs: 8.5, ask: 3, min: 3, xf: 2.99 }, o);
 const L = (...prices) => prices.map(p => [Math.round(p * 100), 60, 0.25]);
@@ -23,34 +26,39 @@ const L3 = L;
 const example = () => ({ q_t: 8, known_t: 8, tradable: L(3, 3, 3, 3, 3, 3.5, 4.3, 9), api_floor_t: null,
   sales_7d: 0, sales_t_7d: 10, sale_p10_p50_p90_7d: [820, 850, 920], arr_t_7d: 0, arr_t_q: null });
 
-test("exemple : acheter les 7 (jusqu'à 4,30 €) et revendre à 8,99 €", () => {
-  const lot = A.bestLot(item(), example(), ctx());
+test("exemple sur 7 jours : acheter les 7 (jusqu'à 4,30 €) et revendre à 8,99 €", () => {
+  const lot = A.bestLot(item(), example(), ctx({ horizonH: 168 }));
   assert.ok(lot, "aucun lot");
   assert.strictEqual(lot.k, 7);
   near(lot.R, 8.99, 1e-9, "revente");
   assert.strictEqual(lot.wallKind, "connue");
   assert.strictEqual(lot.capped, false);
+  assert.strictEqual(lot.lowered, false);
   near(lot.cost, 22.8, 1e-9, "coût");
   near(lot.gain, 7 * 8.99 * 0.92 - 22.8, 1e-9, "gain");
-  // rythme : 40^0,8 × 0,40 × ((8,99/8,5)/0,94)^-3,25 ventes/jour ; 7 ventes ≈ 32 h
-  const rho = Math.pow(40, 0.8) * 0.40 * Math.pow((8.99 / 8.5) / 0.94, -3.25);
-  near(lot.rho, rho, 1e-9, "rythme");
-  near(lot.Tk, 7 * 24 / rho, 1e-6, "délai du dernier");
-  near(lot.T1, 24 / rho, 1e-6, "délai du premier");
+  const d = A.delaiLot(item(), example(), 8.99, 9, 7, 0, dctx());
+  near(lot.Tk, d.Tk, 1e-9, "délai du dernier");
+  near(lot.T1, d.T1, 1e-9, "délai du premier");
+  assert.ok(lot.T1 < lot.Tk && lot.Tk <= 168, "le 1er part avant le dernier, tout part en 7 jours (médiane)");
+  assert.ok(lot.pAll > 0.5 && lot.pAll < 1, "plus d'une chance sur 2 que tout parte en 7 jours");
   assert.strictEqual(lot.units.length, 7);
+  near(lot.units[0].T, lot.T1, 1e-9); near(lot.units[6].T, lot.Tk, 1e-9);
+  assert.ok(lot.units.every((u, i) => i === 0 || u.T >= lot.units[i - 1].T - 1e-9), "délais croissants");
   near(lot.units[6].gain, 8.99 * 0.92 - 4.3, 1e-9, "gain de la 7e");
 });
 
-test("exemple sous 24 h : même lot, revente baissée pour que les 7 partent à temps", () => {
-  const lot = A.bestLot(item(), example(), ctx({ horizonH: 24 }));
-  assert.ok(lot && lot.k === 7 && lot.lowered, "lot de 7, revente baissée");
-  assert.ok(lot.R < 8.99 && lot.Tk <= 24 + 1e-6, "sous 8,99 € et dans les 24 h");
-  const rho = A.rhoOf(lot.R + 0.01, 40, 8.5, A.famOf(item()));
-  assert.ok(7 * 24 / rho > 24, "un centime de plus et le lot ne part plus à temps");
+test("exemple sur 48 h et 24 h : même lot, revente baissée pour que les 7 partent à temps", () => {
+  for (const H of [48, 24]) {
+    const lot = A.bestLot(item(), example(), ctx({ horizonH: H }));
+    assert.ok(lot && lot.k === 7 && lot.lowered, "lot de 7, revente baissée");
+    assert.ok(lot.R < 8.99 && lot.Tk <= H + 1e-6, "sous 8,99 € et dans le délai");
+    assert.ok(A.delaiLot(item(), example(), lot.R + 0.01, 9, 7, 0, dctx()).Tk > H, "un centime de plus et le lot ne part plus à temps");
+    near(lot.pAll, 0.5, 0.03, "délai médian : une chance sur 2 que tout parte");
+  }
 });
 
-test("exemple : pas de lot pour un skin peu liquide (7 ventes prendraient > 48 h)", () => {
-  assert.strictEqual(A.bestLot(item({ xl: 3 }), example(), ctx()), null);
+test("exemple : pas de lot pour un skin qui se vend 1 fois par jour (7 ventes prendraient > 48 h)", () => {
+  assert.strictEqual(A.bestLot(item({ xl: 1 }), example(), ctx()), null);
 });
 
 test("budget : 14 € ne suffit pour aucun niveau entier, 20 € pour les 6 premières, 25 € pour les 7", () => {
@@ -67,12 +75,13 @@ test("plafond : un mur très au-dessus des ventes ne sert pas de prix de revente
   assert.strictEqual(lot.k, 7);
   near(lot.R, 9.2, 1e-9, "revente plafonnée au 90e centile des ventes");
   assert.strictEqual(lot.capped, true);
+  assert.ok(lot.Tk < A.bestLot(item(), example(), ctx({ horizonH: 168 })).Tk, "loin sous l'annonce suivante : part plus vite");
 });
 
 test("annonce inconnue au min de l'API incluse dans le lot", () => {
   const b = { q_t: 8, known_t: 3, tradable: L(3.5, 4.3, 9), api_floor_t: 300, sales_7d: 0, sales_t_7d: 10,
     sale_p10_p50_p90_7d: [820, 850, 920], arr_t_7d: 0, arr_t_q: null };
-  const lot = A.bestLot(item(), b, ctx());
+  const lot = A.bestLot(item(), b, ctx({ horizonH: 168 }));
   assert.strictEqual(lot.k, 3);
   assert.strictEqual(lot.unknownIncluded, true);
   assert.strictEqual(lot.units[0].unknown, true);
@@ -88,6 +97,12 @@ test("toutes les annonces connues achetées, couverture incomplète : revente au
   assert.strictEqual(lot.k, 2);
   near(lot.R, 4.0, 1e-9);
   assert.strictEqual(lot.wallKind, "inconnue");
+  // prix de l'annonce suivante inconnu : écart habituel pour 10 annonces (4,3 %), pas « personne au-dessus »
+  near(A.gapUnknownOf(10), 0.026, 1e-12); near(A.gapUnknownOf(2), 0.114, 1e-12); near(A.gapUnknownOf(5000), 0.038, 1e-12);
+  near(lot.Tk, A.delaiLot(item({ xs: 3.9 }), b, 4.0, null, 2, 0, dctx()).Tk, 1e-9);
+  const alone = A.bestLot(item({ xs: 3.9 }), Object.assign({}, b, { q_t: 2 }), ctx());
+  assert.strictEqual(alone.wallKind, "aucune");
+  assert.ok(alone.Tk < lot.Tk, "aucune autre annonce : part plus vite qu'avec des annonces de prix inconnu au-dessus");
 });
 
 test("annonces inconnues estimées d'après l'API : elles passent devant (cas AWP | Atheris MW du 20/11)", () => {
@@ -110,12 +125,7 @@ test("revente baissée pour que le lot parte dans le délai", () => {
   const lot = A.bestLot(it, b, ctx());
   assert.ok(lot && lot.k === 3 && lot.lowered, "lot de 3, revente baissée");
   assert.ok(lot.R < 12 && lot.Tk <= 48 + 1e-6, "sous le plafond et dans le délai");
-  const slower = A.bestLot(it, b, ctx({ horizonH: 48 }));
-  near(slower.R, lot.R, 1e-9);
-  // un centime de plus et le lot ne part plus dans le délai
-  const pr = A.famOf(it), lam = A.lambdaOf(it, b, 0);
-  const rho = A.rhoOf(lot.R + 0.01, lam, 8, pr);
-  assert.ok(A.hoursFor(3, rho, A.buildClock(new Array(24).fill(1), Date.UTC(2026, 10, 20, 12))) > 48, "c'est le plus haut prix possible");
+  assert.ok(A.delaiLot(it, b, lot.R + 0.01, 20, 3, 0, dctx()).Tk > 48, "c'est le plus haut prix possible");
   assert.ok(A.net(lot.R) - 5 >= 0.5 && (A.net(lot.R) - 5) / 5 >= 0.05, "marge respectée");
 });
 
@@ -132,15 +142,16 @@ test("carnet tronqué (plus de 40 annonces connues) : jamais de lot sans mur con
 
 test("marge minimale : gain du lot en €, marge de chaque annonce en %", () => {
   // lot des 7 : 7 × 8,27 € net − 22,80 € = +35,09 € ; la 7e (4,30 € -> 8,27 € net) rapporte +92 %
-  assert.strictEqual(A.bestLot(item(), example(), ctx({ minEur: 36 })), null);
-  assert.strictEqual(A.bestLot(item(), example(), ctx({ minEur: 35 })).k, 7);
-  assert.strictEqual(A.bestLot(item(), example(), ctx({ minPct: 100 })), null);
-  assert.strictEqual(A.bestLot(item(), example(), ctx({ minPct: 90 })).k, 7);
+  const c7 = o => ctx(Object.assign({ horizonH: 168 }, o));
+  assert.strictEqual(A.bestLot(item(), example(), c7({ minEur: 36 })), null);
+  assert.strictEqual(A.bestLot(item(), example(), c7({ minEur: 35 })).k, 7);
+  assert.strictEqual(A.bestLot(item(), example(), c7({ minPct: 100 })), null);
+  assert.strictEqual(A.bestLot(item(), example(), c7({ minPct: 90 })).k, 7);
 });
 
 test("nouvelles annonces moins chères attendues : elles passent devant", () => {
   const b = example(); b.sales_7d = 40; b.arr_t_7d = 100; b.arr_t_q = [100, 150, 200, 250, 300, 350, 400, 450, 500, 600, 800];
-  assert.strictEqual(A.bestLot(item(), b, ctx({ hc: 24 })), null, "100 annonces/jour sous 8,99 € : jamais vendu");
+  assert.strictEqual(A.bestLot(item(), b, ctx({ hc: 24 })), null, "100 annonces/jour sous la revente : trop lent");
   b.arr_t_q = b.arr_t_q.map(x => x + 1000);          // toutes au-dessus de la revente : aucun effet
   assert.strictEqual(A.bestLot(item(), b, ctx({ hc: 24 })).k, 7);
 });
@@ -153,43 +164,85 @@ const recoilBook = (o) => Object.assign({ q_t: 47277, known_t: 86, min_t: 13, le
   sales_7d: 114, sales_t_7d: 114, sales_t_lv: [[13, 65], [19, 19], [20, 30]], sale_p10_p50_p90_7d: [13, 13, 20],
   arr_t_7d: 0, arr_t_q: null }, o);
 
-test("conteneurs : vitesse de revente = moitié des ventes tradables vues à ce prix ou plus, par jour", () => {
-  const b = recoilBook();
-  near(A.fungibleRate(b, 0.19, 96), 0.5 * 49 / 4, 1e-9);       // 19 + 30 ventes ≥ 0,19 € en 4 jours
-  near(A.fungibleRate(b, 0.14, 96), 0.5 * 49 / 4, 1e-9);
-  near(A.fungibleRate(b, 0.13, 96), 0.5 * 114 / 4, 1e-9);
-  near(A.fungibleRate(b, 0.21, 96), 0, 1e-9);
-  assert.strictEqual(A.fungibleRate(b, 0.19, 12), null, "moins de 24 h de flux : modèle habituel");
-});
-
 test("niveaux de prix : un lot de 65 au même prix n'est plus caché par la limite des 40 annonces", () => {
-  const L = A.levelsOf(recoilBook());
-  assert.deepStrictEqual(L.map(l => [l.p, l.n]), [[0.13, 65], [0.2, 21]]);
+  const Lv = A.levelsOf(recoilBook());
+  assert.deepStrictEqual(Lv.map(l => [l.p, l.n]), [[0.13, 65], [0.2, 21]]);
   assert.deepStrictEqual(JSON.parse(JSON.stringify(A.levelsOf({ tradable: L3(3, 3, 3.5), api_floor_t: 250 }).map(l => [l.p, l.n, l.unknown]))),
     [[2.5, 1, true], [3, 2, false], [3.5, 1, false]], "ancien format : annonces regroupées par prix");
-  // 65 caisses × (0,19 € × 0,92 − 0,13 €) = +2,91 € ; moitié de 49 ventes ≥ 0,19 € en 4 jours : ≈ 10,6 jours
-  assert.strictEqual(A.bestLot(recoil(), recoilBook(), ctx({ hc: 96 })), null, "pas revendu sous 48 h");
-  assert.strictEqual(A.bestLot(recoil(), recoilBook(), ctx({ hc: 96, horizonH: 168 })), null, "pas sous 7 jours non plus");
-  const b = recoilBook({ sales_t_7d: 214, sales_t_lv: [[13, 65], [19, 119], [20, 30]] });   // 149 ventes ≥ 0,19 € en 4 j
-  const lot = A.bestLot(recoil(), b, ctx({ hc: 96, horizonH: 168 }));
+  // 65 caisses revendues 1 ct sous les annonces à 0,20 € : délai médian ≈ 2 jours ; sur 48 h, revente baissée
+  const lot = A.bestLot(recoil(), recoilBook(), ctx({ hc: 96, horizonH: 168 }));
   assert.ok(lot, "lot sous 7 jours");
   assert.strictEqual(lot.k, 65);
   near(lot.R, 0.19, 1e-9, "1 ct sous les annonces connues à 0,20 €");
   near(lot.gain, 65 * 0.19 * 0.92 - 65 * 0.13, 1e-9, "gain");
-  assert.ok(lot.emp, "vitesse mesurée dans le flux");
-  near(lot.Tk, 65 * 24 / (0.5 * 149 / 4), 1e-6, "délai du dernier exemplaire");
   assert.strictEqual(lot.units.length, 65);
+  const fast = A.bestLot(recoil(), recoilBook(), ctx({ hc: 96 }));
+  assert.ok(fast.lowered && fast.R < 0.19 && fast.Tk <= 48, "sur 48 h : revente baissée");
 });
 
-test("plancher des annonces inconnues : mur au-dessus d'un lot quand rien n'est connu plus haut", () => {
-  const b = recoilBook({ known_t: 65, levels_t: [[13, 65, 10]], sales_t_7d: 214, sales_t_lv: [[13, 65], [19, 119], [20, 30]] });
-  const lot = A.bestLot(recoil(), b, ctx({ hc: 96, horizonH: 168 }));
-  assert.strictEqual(lot.wallKind, "inconnues");
-  near(lot.R, 0.19, 1e-9);
-  assert.strictEqual(lot.U, 0, "aucune annonce inconnue sous le plancher");
-  // plancher relevé il y a plus de 12 h : ignoré, l'estimation prudente place des milliers d'inconnues devant
-  assert.strictEqual(A.bestLot(recoil(), Object.assign({}, b, { ufloor_age_min: 800 }),
-    ctx({ hc: 96, horizonH: 168 })), null);
+test("délai : vérifié sur des reventes réelles du flux (Recoil Case 25/11, Kilowatt Case 15/12)", () => {
+  // 25/11 20:xx : 61 Recoil Case rachetées à 0,13 € remises à 0,18 € ; les 60 premières parties d'un coup le 26/11 vers 14 h (≈ 18 h)
+  const rb = recoilBook({ known_t: 61, levels_t: [[13, 61, 10], [20, 21, 3000]], sales_t_7d: 160, sale_p10_p50_p90_7d: [13, 13, 19] });
+  const r = A.delaiLot(recoil(), rb, 0.18, 0.20, 61, 0, dctx({ hc: 168, nowMs: Date.UTC(2026, 10, 25, 20, 30) }));
+  assert.ok(r.tFor(60) > 6 && r.tFor(60) < 72, "60 parties : délai médian entre 6 h et 3 jours (réel ≈ 18 h) : " + r.tFor(60));
+  // 15/12 16:21 : 33 Kilowatt Case achetées à 0,07 € remises à 0,14 € (plafond de Skinport) ; 20 parties à 17:21, 13 restantes à minuit
+  const kw = { n: "Kilowatt Case", p: "https://skinport.com/market/container?item=Kilowatt%20Case", xl: 34.2, xs: 0.14, tmed: 0.48 };
+  const kb = { q_t: 9941, known_t: 34, min_t: 7, levels_t: [[7, 33, 10], [17, 1, 600]], tradable: [], api_floor_t: null,
+    ufloor_t: 17, ufloor_age_min: 5, sales_7d: 178, sales_t_7d: 178, sale_p10_p50_p90_7d: [6, 16, 17], arr_t_7d: 19,
+    arr_t_q: [6, 6, 7, 7, 7, 7, 8, 9, 10, 12, 13], sp: 7 };
+  const lot = A.bestLot(kw, kb, { minEur: 0.5, minPct: 5, horizonH: 48, budget: 0, hc: 168, nowMs: Date.UTC(2026, 11, 15, 16, 22), unknown: "ignore" });
+  assert.strictEqual(lot.k, 33);
+  near(lot.R, 0.14, 1e-9, "plafond de Skinport : 2 × 0,07 €, pas 0,16 € (1 ct sous 0,17 €)");
+  assert.ok(lot.capped && lot.capSp && lot.capSp.mult === 2);
+  assert.ok(lot.Tk > 6 && lot.Tk < 48, "tout parti en moins de 2 jours (médiane), pas 5 jours comme l'ancien calcul : " + lot.Tk);
+  assert.ok(lot.T1 < 6, "1re vente en quelques heures : " + lot.T1);
+});
+
+test("plafond de Skinport des items sans float : 2 × le prix suggéré, 3 × à partir de 1,50 €", () => {
+  const box = { n: "Kilowatt Case" }, sk = { n: "AK-47 | Redline (Field-Tested)" };
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(A.spCapOf(box, { sp: 7 }))), { c: 0.14, sp: 0.07, mult: 2 });
+  near(A.spCapOf(box, { sp: 82 }).c, 1.64, 1e-9, "Horizon : 1,64 € pour 0,82 €");
+  near(A.spCapOf(box, { sp: 149 }).c, 2.98, 1e-9);
+  near(A.spCapOf(box, { sp: 230 }).c, 6.90, 1e-9, "Gamma : 6,90 € pour 2,30 €");
+  assert.strictEqual(A.spCapOf(box, {}), null, "pas de prix suggéré : pas de plafond");
+  assert.strictEqual(A.spCapOf(sk, { sp: 500 }), null, "skins à float : pas plafonnés ainsi");
+  assert.strictEqual(A.hasFloat("★ Karambit"), false, "couteau vanilla : sans float");
+  assert.strictEqual(A.hasFloat("★ Karambit | Fade (Factory New)"), true);
+});
+
+test("modèle de délai : plus cher = plus lent, plus de ventes = plus rapide, nuit plus lente que le soir", () => {
+  const b = example();
+  const p24 = (it, R, wall, o) => A.delaiLot(it, b, R, wall, 1, 0, dctx(o)).pWithin(24);
+  for (const it of [item(), item({ n: "Kilowatt Case", p: "https://skinport.com/market/container?item=K" })]) {
+    let prev = 1;
+    for (const R of [6, 7, 8, 8.5, 8.9, 9.5, 11]) {
+      const p = p24(it, R, 12);
+      assert.ok(p <= prev + 1e-12, it.n + " : plus cher, pas plus rapide (" + R + " €)");
+      prev = p;
+    }
+    assert.ok(p24(Object.assign({}, it, { xl: 100 }), 8.5, 9) > p24(Object.assign({}, it, { xl: 5 }), 8.5, 9));
+  }
+  const night = A.delaiLot(item(), b, 8.5, 9, 1, 0, dctx({ nowMs: Date.UTC(2026, 10, 20, 3) }));
+  const evening = A.delaiLot(item(), b, 8.5, 9, 1, 0, dctx({ nowMs: Date.UTC(2026, 10, 20, 16) }));
+  assert.ok(night.pWithin(2) < evening.pWithin(2), "2 h la nuit : moins de chances que 2 h le soir");
+});
+
+test("lots : un acheteur prend souvent tout le lot ; annonces devant : elles partent d'abord", () => {
+  const ch = A.lotChain(3, "nf"), P = A.DELAI.lot.nf;
+  near(ch.atLeast[1][1], 1, 1e-12, "le 1er acheteur prend au moins 1 exemplaire");
+  near(ch.atLeast[1][3], P.all, 1e-12, "lot de 3 : tout parti au 1er acheteur avec la probabilité « all »");
+  const one = A.lotChain(1, "nf");
+  near(A.lotProb(one, 1, 0.7), 1 - Math.exp(-0.7), 1e-9, "un exemplaire : Poisson");
+  // 2 annonces devant : il faut au moins 3 acheteurs
+  near(A.lotProb(one, 1, 2, 2), 1 - Math.exp(-2) * (1 + 2 + 2), 1e-9);
+  const d0 = A.delaiLot(item(), example(), 8.5, 9, 3, 0, dctx()), d5 = A.delaiLot(item(), example(), 8.5, 9, 3, 5, dctx());
+  assert.ok(d5.T1 > d0.T1 && d5.Tk > d0.Tk, "5 annonces devant : plus lent");
+  assert.strictEqual(A.delaiLot(item(), example(), 8.5, 9, 3, A.U_MAX + 1, dctx()).Tk, Infinity);
+  assert.ok(d0.pWithin(14 * 24) > 0.99, "en 14 jours, tout est parti");
+  // lot de 3 : le 1er part à peu près comme un exemplaire seul, le dernier bien plus tard (une annonce qui ne part pas
+  // vite attire moins : mesuré sur les lots du flux, part vendue à 1 / 6 / 24 / 48 h)
+  const d1 = A.delaiLot(item(), example(), 8.5, 9, 1, 0, dctx());
+  assert.ok(Math.abs(d0.T1 / d1.T1 - 1) < 0.3 && d0.Tk > 2 * d1.Tk);
 });
 
 test("λ : API et flux combinés selon les heures de flux", () => {
