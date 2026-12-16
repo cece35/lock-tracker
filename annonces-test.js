@@ -585,6 +585,11 @@ test("prix de référence : ventes à part (stickers, charms, nametag, FN sous 0
   const b4 = { sales_t_x: [sale(10, 5, 0.3), sale(10.5, 6, 0.3), sale(12, 7, 0.3, true)] };
   const r4 = A.refPrice(ak, b4, NaN, T0);
   assert.strictEqual(r4.usedApart, true, "moins de 3 ventes normales : on garde tout"); assert.strictEqual(r4.n, 3);
+  assert.strictEqual(r4.apartKept, 1, "dont 1 vente à part comptée");
+  const b5 = { sales_t_x: [sale(10, 5, 0.3, true), sale(10.2, 6, 0.3, true), sale(9.9, 7, 0.3, true), sale(30, 8, 0.3, true), sale(10, 9, 0.3)] };
+  const r5 = A.refPrice(ak, b5, NaN, T0);
+  assert.deepStrictEqual([r5.usedApart, r5.n, r5.apart, r5.apartKept, r5.outliers], [true, 4, 4, 3, 1],
+    "4 ventes comptées dont 3 à part : celle à 30 € est hors normes, pas comptée parmi les ventes à part");
   assert.strictEqual(A.refPrice(ak, {}, NaN, T0), null, "pas de ventes détaillées (carnet d'avant le 16/12) : rien");
 });
 

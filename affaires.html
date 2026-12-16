@@ -909,8 +909,9 @@
     if (r) {
       t += lot.w0 !== null ? " pour le float " + lot.w0.toFixed(4).replace(".", ",") : lot.uUnknown ? ", float inconnu : prix d'un mauvais float" : "";
       t += " ; " + r.n + " vente" + pl(r.n) + " comptée" + pl(r.n);
-      if (r.apart && r.usedApart) t += ", dont " + r.apart + " à part (stickers, charms, name tag, FN sous 0,01 : trop peu de ventes sans)";
-      else if (r.apart) t += ", " + r.apart + " à part écartée" + pl(r.apart) + " (stickers, charms, name tag, FN sous 0,01)";
+      if (r.usedApart) {
+        if (r.apartKept) t += ", dont " + r.apartKept + " à part (stickers, charms, name tag, FN sous 0,01 : trop peu de ventes sans)";
+      } else if (r.apart) t += ", " + r.apart + " à part écartée" + pl(r.apart) + " (stickers, charms, name tag, FN sous 0,01)";
       if (r.outliers) t += ", " + r.outliers + " hors normes écartée" + pl(r.outliers);
     }
     return t + ")";

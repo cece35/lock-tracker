@@ -92,7 +92,7 @@ function capOf(it, b, lam, m, pr) {
   if (!(m > 0) || !(lam > 0)) return null;
   const xMax = FS.H * Math.pow(lam, FS.LEXP) * pr.aMax, xStar = -Math.log(1 - FS.TARGET);
   const r = xMax >= xStar ? pr.rLo * Math.pow(xMax / xStar, 1 / pr.b) : pr.rLo;
-  return { c: floorCents(m * r), src: "prix « Très rapide » sans concurrent (prix typique " + m.toFixed(2) + " €)" };
+  return { c: floorCents(m * r), src: "prix « Très rapide » sans concurrent (prix typique " + m.toFixed(2).replace(".", ",") + " €)" };
 }
 // Rythme (ventes/jour) de l'annonce en tête de file au prix R.
 function rhoOf(R, lam, m, pr) { return Math.pow(lam, FS.LEXP) * accept(R / m, pr); }
@@ -341,8 +341,10 @@ function refPrice(it, b, u0, nowMs) {
   let keep = adj.map(a => Math.abs(a - m) <= REF.OUT);
   if (!keep.some(x => x)) keep = keep.map(() => true);
   const v = [], wt = [];
+  let apartKept = 0;                                      // ventes à part parmi celles comptées
   use.forEach((e, i) => {
     if (!keep[i]) return;
+    if (e.apart) apartKept++;
     let w = Math.pow(0.5, Math.max(0, (nowMin - e.min) / 1440) / REF.HL) + REF.FLOOR;
     if (uKnown) { const du = ((e.u >= 0 ? e.u : u0) - u0) / REF.BW; w *= Math.exp(-0.5 * du * du); }
     v.push(adj[i]); wt.push(w);
@@ -359,7 +361,8 @@ function refPrice(it, b, u0, nowMs) {
   for (const x of wt) { sw += x; sw2 += x * x; }
   const neff = sw * sw / sw2, d = (neff * (q90 - med) + REF.CAP_N0 * REF.CAP_PRIOR) / (neff + REF.CAP_N0);
   r = { med: Math.exp(med), cap: Math.exp(med + Math.max(d, REF.CAP_MIN)), n: v.length, nAll: P.all.length,
-    apart: P.all.length - P.clean.length, outliers: use.length - v.length, usedApart: use === P.all && P.clean.length < P.all.length,
+    apart: P.all.length - P.clean.length, apartKept, outliers: use.length - v.length,
+    usedApart: use === P.all && P.clean.length < P.all.length,
     u0: uKnown ? u0 : NaN, prem: p0, eur: P.eur };
   if (P.res.size > 64) P.res.clear();
   P.res.set(key, r);
