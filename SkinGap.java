@@ -472,6 +472,31 @@ public class SkinGap {
         return response.body();
     }
 
+    // Plage de float de chaque skin (min_float, max_float du catalogue public ByMykel, indexé par market_hash_name) :
+    // exportée dans skins.json / skins-lite.json (« fr ») pour situer un float dans son usure (page Affaires, 16/12/2026),
+    // seulement quand elle rétrécit l'usure du nom (4 400 skins sur 20 700 ; sinon les bornes standard de l'usure suffisent).
+    static final Map<String, double[]> FLOAT_RANGE = new HashMap<>();
+    static final java.util.regex.Pattern WEAR_IN_NAME =
+            java.util.regex.Pattern.compile("\\((Factory New|Minimal Wear|Field-Tested|Well-Worn|Battle-Scarred)\\)$");
+    static double[] floatRangeOf(String name) {
+        String base = name.contains(" [") ? name.substring(0, name.lastIndexOf(" [")) : name;
+        java.util.regex.Matcher m = WEAR_IN_NAME.matcher(base);
+        double[] fr = m.find() ? FLOAT_RANGE.get(base) : null;
+        if (fr == null) return null;
+        double lo, hi;
+        switch (m.group(1)) {
+            case "Factory New": lo = 0; hi = 0.07; break;
+            case "Minimal Wear": lo = 0.07; hi = 0.15; break;
+            case "Field-Tested": lo = 0.15; hi = 0.38; break;
+            case "Well-Worn": lo = 0.38; hi = 0.45; break;
+            default: lo = 0.45; hi = 1; break;
+        }
+        return fr[0] > lo + 1e-9 || fr[1] < hi - 1e-9 ? fr : null;
+    }
+    static String floatRangeJson(double[] fr) {
+        return fr == null ? "null" : "[" + fr[0] + "," + fr[1] + "]";
+    }
+
     static final String IMAGES_EXTRA = "img-cache/images-extra.json";
     static final String[] IMAGES_EXTRA_FILES = {"crates", "stickers", "sticker_slabs", "graffiti", "agents", "music_kits",
             "patches", "keychains", "collectibles", "keys", "highlights", "tools"};
@@ -1010,6 +1035,10 @@ public class SkinGap {
                 Map<String, Object> item = (Map<String, Object>) o;
                 Object mhn = item.get("market_hash_name");
                 Object img = item.get("image");
+                if (mhn instanceof String && item.get("min_float") instanceof Number && item.get("max_float") instanceof Number) {
+                    FLOAT_RANGE.putIfAbsent((String) mhn, new double[] {((Number) item.get("min_float")).doubleValue(),
+                            ((Number) item.get("max_float")).doubleValue()});
+                }
                 if (mhn == null || img == null) continue;
                 // Le catalogue a une entrée (et une image) par phase Doppler, champ "phase" —
                 // mêmes libellés que le champ "version" de Skinport (Phase 1, Ruby, ...).
@@ -1183,6 +1212,9 @@ public class SkinGap {
                 .append(",\"xm\":\"").append(r.fast().mode()).append("\"")
                 // Prix typique des dernières ventes (médiane pondérée par récence) sur lequel repose le calcul.
                 .append(",\"xs\":").append(Math.round(r.fast().salesMedian() * 100) / 100.0);
+            // Plage de float du skin [min, max] (items à usure seulement)
+            double[] fr = floatRangeOf(r.name());
+            if (fr != null) data.append(",\"fr\":").append(floatRangeJson(fr));
             // Revente "Très rapide" si l'on achète le Min tradable lui-même (xb, proba xbp) :
             // présent seulement quand la 2e annonce tradable est connue (<= 3 annonces) ; l2 = son prix.
             if (r.fastBuy() != null) {
@@ -1217,7 +1249,7 @@ public class SkinGap {
         // (f = noms, rows = une ligne par skin), sans les images (servies à la demande par TradeLockServer, /img) :
         // ~4 Mo au lieu de ~19 Mo, ~0,7 Mo compressé. Mêmes valeurs que skins.json.
         StringBuilder lite = new StringBuilder("{\"v\":1,\"f\":[\"n\",\"p\",\"min\",\"ask\",\"xs\",\"xf\",\"xp\",\"xl\","
-                + "\"v7\",\"tmed\",\"h24\",\"h7\",\"h30\",\"h90\",\"qt\"],\"rows\":[");
+                + "\"v7\",\"tmed\",\"h24\",\"h7\",\"h30\",\"h90\",\"qt\",\"fr\"],\"rows\":[");
         boolean firstLite = true;
         for (Result r : results) {
             if (!firstLite) lite.append(",");
@@ -1229,7 +1261,7 @@ public class SkinGap {
                 .append(r.volumes().v7j()).append(",").append(r.tradable().median()).append(",")
                 .append(r.volumes().m24h()).append(",").append(r.volumes().m7j()).append(",")
                 .append(r.volumes().m30j()).append(",").append(r.volumes().m90j()).append(",")
-                .append((int) r.tradable().quantity()).append("]");
+                .append((int) r.tradable().quantity()).append(",").append(floatRangeJson(floatRangeOf(r.name()))).append("]");
         }
         lite.append("]}");
         Files.writeString(jsonOut.resolveSibling("skins-lite.json"), lite.toString());
@@ -1964,7 +1996,8 @@ function lotWhy(l) {
     : "aucune annonce au-dessus connue";
   const h = x => !isFinite(x) ? "> 14 j" : x < 1 ? "< 1 h" : x < 48 ? "≈ " + Math.round(x) + " h" : "≈ " + Math.round(x / 24) + " j";
   return "Revente visée de la page annonces : " + wall + (l.capped ? (l.capSp ? ", plafond de Skinport (" + l.capSp.mult + " × le prix suggéré, "
-      + l.capSp.sp.toFixed(2) + " €)" : ", plafonnée au haut des ventes (" + l.cap.toFixed(2) + " €)") : "")
+      + l.capSp.sp.toFixed(2) + " €)" : ", plafonnée au haut des ventes" + (l.capRef && l.w0 !== null ? " ramenées à son float (" + l.w0.toFixed(4) + ")" : "")
+      + " (" + l.cap.toFixed(2) + " €)") : "")
     + (l.lowered ? ", baissée pour vendre sous 48 h" : l.Tk > 48 ? " (même plus bas, pas de vente sous 48 h)" : "") + " · " + l.k + " annonce(s) au prix le plus bas (" + l.levels[0].p.toFixed(2)
     + " €) · 1re vente " + h(l.T1) + (l.k > 1 ? ", les " + l.k + " " + h(l.Tk) : "") + " (délais médians)"
     + (l.U >= 0.5 ? " · ≈ " + Math.round(l.U) + " annonce(s) inconnue(s) devant" : "");

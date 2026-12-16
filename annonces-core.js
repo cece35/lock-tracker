@@ -190,23 +190,29 @@ function ufloorOf(b) {
 // Pour une annonce en tête de file, le nombre moyen d'acheteurs par heure suit une courbe qui baisse avec le temps passé
 // en vente (une annonce qui ne part pas vite est souvent moins attirante qu'elle n'en a l'air : float, stickers,
 // concurrence…). Il est multiplié par exp(somme des coefficients × variables), soit :
-//  - ventes tradables par jour de l'item (D) : ∝ D^0,27 sans float, D^0,53 avec float ;
-//  - prix / médiane des ventes tradables (7 j) : de −10 % à +10 %, chaque % de plus donne ×0,95 pour un skin à float et
-//    ×0,99 sans float ; au-delà de +10 %, la vente ralentit vite ; sous −10 %, seuls les items sans float accélèrent encore ;
+//  - ventes tradables par jour de l'item (D) : ∝ D^0,26 sans float, D^0,53 avec float ;
+//  - prix / prix de référence (refPrice : ventes tradables des 7 derniers jours, sans les ventes à part, ramenées au float de
+//    l'annonce, les récentes et les floats proches comptant plus) : de −10 % à +10 %, chaque % de plus donne ×0,95 pour un
+//    skin à float et ×0,98 sans float ; au-delà de +10 %, la vente ralentit encore ; sous −10 %, seuls les items sans
+//    float accélèrent encore ;
+//  - position du float dans son usure (items à float) : à prix de référence égal, le meilleur float de l'usure part ×1,2
+//    plus vite, le pire ×0,75 (entre 0,1 et 0,6 : aucun effet) ;
 //  - écart avec l'annonce suivante (le « mur ») : 1 centime dessous = aucun avantage, 5 % dessous = ×2,1 ;
 //  - nouvelles annonces moins chères attendues par jour (elles passent devant), nombre d'annonces tradables de l'item,
-//    prix, catégorie (à prix égal : caisses ×0,45, stickers ×0,56, agents ×1,3 par rapport aux autres items sans float).
+//    prix, catégorie (à prix égal : caisses ×0,47, stickers ×0,57, agents ×1,3 par rapport aux autres items sans float).
 // Le temps compte en heures « d'activité » : profil horaire des ventes tradables (moyenne 1 ; ×0,5 vers 6 h UTC, ×1,5 vers
 // 17 h UTC).
 // Validation (appris du 26/11 au 04/12, testé sur les annonces du 07 au 15/12) : vendues avant 6 h / 24 h / 48 h,
-// réel 18 / 34 / 43 %, prévu 17 / 32 / 40 % (ancien calcul : 7 / 19 / 29 %) ; juste aussi par catégorie, prix et rythme
-// (au-dessus de 100 € et moins d'une vente par jour : réel 12 / 23 / 30 %, prévu 12 / 23 / 31 %).
+// réel 18 / 34 / 43 %, prévu 17 / 32 / 40 % (calcul d'avant le 16/12 : 7 / 19 / 29 %) ; juste aussi par catégorie, prix
+// et rythme. Avec le float (version du 16/12 après-midi) : au-dessus de 20 €, meilleurs floats (10 % du haut de l'usure)
+// vendus à 48 h réel 40 %, prévu 37 % (sans le float : 30 %) ; pires floats (30 % du bas) réel 33 %, prévu 35 % (37 %) ;
+// validation croisée sur 4 blocs de jours : meilleur sur les 4.
 const DELAI = {
   bands: [0, 0.25, 1, 3, 6, 12, 24, 48, 96, 168],     // début de chaque tranche, en heures d'activité depuis la mise en vente
-  base: [-3.4885, -4.553, -5.1661, -5.3805, -5.5951, -5.9345, -6.3234, -6.6209, -7.0925, -7.5476],
-  coef: { LD: 0.2679, LD_F: 0.258, rel_lo: -0.4634, rel_mid: -1.0436, rel_hi: -2.3018, rel_mid_F: -3.8223, rel_hi_F: 0.8215,
-    norel: -0.146, gap_s: 15.5852, gap_l: 0.9646, F: 0.3047, LP: 0.1293, LP_F: -0.0492, NU: -0.3682, g_cont: -0.7989,
-    g_stick: -0.5776, g_agent: 0.2621, LQ: 0.2259, LQ_F: 0.1721 },
+  base: [-3.4693, -4.5305, -5.1375, -5.3462, -5.5548, -5.8895, -6.2744, -6.5644, -7.0332, -7.4985],
+  coef: { LD: 0.2577, LD_F: 0.2693, rel_lo: -0.3695, rel_mid: -1.6967, rel_hi: -1.6684, rel_mid_F: -3.644, rel_hi_F: 0.3049,
+    norel: -0.1898, gap_s: 14.992, gap_l: 0.9623, F: 0.362, LP: 0.1292, LP_F: -0.0368, NU: -0.3887, g_cont: -0.7593,
+    g_stick: -0.5681, g_agent: 0.2625, LQ: 0.2239, LQ_F: 0.1794, top_F: 0.1964, bad_F: -0.2841 },
   profile: [0.905, 0.822, 0.724, 0.665, 0.544, 0.651, 0.54, 0.701, 0.529, 0.799, 0.794, 0.863, 0.923, 1.125, 1.207, 1.27,
     1.367, 1.538, 1.473, 1.478, 1.441, 1.31, 1.249, 1.08],
   // Lots de k ≥ 2 exemplaires au même prix : les acheteurs arrivent au rythme ci-dessus × c × k^gamma ; chacun prend tout
@@ -226,9 +232,143 @@ const WEAR_RE = /\((Factory New|Minimal Wear|Field-Tested|Well-Worn|Battle-Scarr
 // couteaux « vanilla »…) sont des exemplaires identiques.
 function hasFloat(name) { return WEAR_RE.test(name || ""); }
 const clamp = (x, lo, hi) => Math.max(lo, Math.min(hi, x));
-// Ce qui ne dépend que de l'item (calculé une fois par item) : ventes tradables par jour D (flux, 7 j ; avec moins de 24 h
-// de flux, λ de l'API comme lambdaOf), médiane des ventes tradables (au moins 3), float, catégorie, annonces tradables.
-function delaiItem(it, b, hoursCovered) {
+
+// =====================================================================================
+// Float et prix de référence (16/12/2026, appris sur les ventes tradables du flux du 19/11 au 16/12)
+// =====================================================================================
+// Position du float dans son usure, de 0 (meilleur float possible de l'usure pour ce skin) à 1 (le pire) : bornes de
+// l'usure ramenées à la vraie plage de float du skin (« fr » du catalogue : min, max) ; sans elle, bornes standard.
+const WEAR_RANGE = { "Factory New": [0, 0.07], "Minimal Wear": [0.07, 0.15], "Field-Tested": [0.15, 0.38],
+  "Well-Worn": [0.38, 0.45], "Battle-Scarred": [0.45, 1] };
+function uOf(it, w) {
+  const m = WEAR_RE.exec((it && it.n) || "");
+  if (!m || typeof w !== "number" || !(w >= 0)) return NaN;    // (null >= 0 est vrai en JavaScript)
+  let lo = WEAR_RANGE[m[1]][0], hi = WEAR_RANGE[m[1]][1];
+  const fr = it.fr;
+  if (fr && fr.length === 2 && fr[1] > fr[0]) { lo = Math.max(lo, fr[0]); hi = Math.min(hi, fr[1]); }
+  if (!(hi - lo > 1e-6)) return 0;
+  return clamp((w - lo) / (hi - lo), 0, 1);
+}
+// Effet du float sur le prix de vente (log), mesuré dans le flux sur les ventes d'un même skin et d'une même semaine :
+// les meilleurs floats de l'usure se vendent plus cher, d'autant plus que le skin est cher. Armes : jusqu'à +5 % vers 1 €,
+// +8 % vers 5 €, +10 % à partir de 20 €, pour le haut de l'usure, rien au-delà de 35 % de l'usure ; gants : jusqu'à +30 %
+// sous 20 €, +40 % vers 50 €, +46 % au-dessus de 130 €, en baissant jusqu'à 80 % de l'usure ; couteaux : pas d'effet
+// mesurable. prime (log du prix) = A × max(0, 1 − max(u, 0,05) / h) + T × max(0, 1 − u / 0,05), A et T interpolés en log
+// du prix (ancres 1, 5, 20, 80, 300 €).
+const FPREM = { anchors: [1, 5, 20, 80, 300],
+  g: [{ h: 0.35, A: [0.050, 0.086, 0.114, 0.114, 0.114], T: [0.007, 0.004, 0, 0, 0] },          // armes
+    { h: 1, A: [0, 0, 0, 0, 0], T: [0, 0, 0, 0, 0] },                                            // couteaux
+    { h: 0.8, A: [0.124, 0.124, 0.124, 0.303, 0.408], T: [0.147, 0.147, 0.147, 0.092, 0.001] }] }; // gants
+// Groupe de la prime de float : 0 armes, 1 couteaux, 2 gants, d'après le nom (« ★ » : couteau ou gants), comme la catégorie
+// du flux pour les 12 186 items à float qu'il a vus.
+function floatGroup(it) {
+  const n = (it && it.n) || "";
+  return !n.startsWith("★") ? 0 : /Gloves|Hand Wraps/.test(n) ? 2 : 1;
+}
+function interpLogPrice(ys, eur) {
+  const xs = FPREM.anchors, x = clamp(Math.log(Math.max(eur, 0.01)), Math.log(xs[0]), Math.log(xs[xs.length - 1]));
+  for (let i = 0; i < xs.length - 1; i++) {
+    const a = Math.log(xs[i]), b = Math.log(xs[i + 1]);
+    if (x <= b + 1e-12) return ys[i] + (ys[i + 1] - ys[i]) * (x - a) / (b - a);
+  }
+  return ys[ys.length - 1];
+}
+function floatPrem(g, u, eur) {
+  if (!(u >= 0)) return 0;
+  const P = FPREM.g[g] || FPREM.g[0];
+  return interpLogPrice(P.A, eur) * Math.max(0, 1 - Math.max(u, 0.05) / P.h) + interpLogPrice(P.T, eur) * Math.max(0, 1 - u / 0.05);
+}
+function medianArr(a) {
+  const s = a.slice().sort((x, y) => x - y), n = s.length;
+  return n % 2 ? s[(n - 1) / 2] : (s[n / 2 - 1] + s[n / 2]) / 2;
+}
+// Quantile pondéré : 1re valeur (triée) où le cumul des poids atteint q × total (cumul et total dans l'ordre trié, comme
+// numpy.cumsum + searchsorted de l'analyse : mêmes choix en cas d'égalité).
+function wQuantile(v, w, q) {
+  const o = v.map((_, i) => i).sort((i, j) => v[i] - v[j]), c = [];
+  let t = 0;
+  for (const i of o) { t += w[i]; c.push(t); }
+  for (let i = 0; i < o.length; i++) if (c[i] >= q * t) return v[o[i]];
+  return v[o[o.length - 1]];
+}
+// Prix de référence d'un item, pour un float u0 (NaN : item sans float ou float inconnu), à l'heure nowMs, d'après ses ventes
+// tradables des 7 derniers jours (« sales_t_x » de book.json) :
+//  - ventes « à part » écartées : stickers, charms ou nametag, et Factory New sous 0,01 (floats de collection, vendus
+//    jusqu'à 11 fois le prix habituel sous 2 €) ; s'il reste moins de 3 ventes, on les garde toutes ;
+//  - chaque vente est ramenée au float u0 par la prime de float (floatPrem) ;
+//  - ventes très à l'écart des autres (plus de ×1,35 ou moins de ×0,74 de leur médiane) écartées aussi ;
+//  - médiane pondérée : les ventes récentes comptent plus (moitié moins tous les 2 jours, plus un fond de 0,1) et, pour
+//    un float connu, celles de floats proches aussi (gaussienne de 0,2 en position d'usure) ; aucune vente ne pèse plus du
+//    tiers du total : une seule vente récente ne fait pas le prix d'un marché mince. Quand ce prix dépasse la médiane brute
+//    de plus de 10 % (c'est là que naissent les offres trop belles), ventes test surestimées de plus de 15 % : 21 % → 13 %
+//    (34 % → 18 % avec 3 à 5 ventes) ; erreur médiane d'ensemble 3,2 → 3,3 %.
+// Plafond de revente (cap) : 90e centile pondéré des mêmes ventes, rétréci vers +10 % quand il y en a peu (comme si 5
+// ventes à +10 % s'ajoutaient), au moins +3 %.
+// Validation (prix de chaque vente tradable du 07 au 15/12 prédit avec les 7 jours d'avant) : items à float, erreur médiane
+// 3,3 % (avec la médiane simple d'avant : 4,0 %), 4,5 % de 50 à 200 € (5,5 %), 4,7 % au-dessus (5,9 %), 6,0 % pour les
+// meilleurs floats au-dessus de 10 € (10,9 %), prix surestimés de plus de 15 % : 4,5 % des ventes (4,7 %) ; items sans
+// float (200 dernières ventes, comme book.json) : 1,7 % (3,0 %), surestimés de plus de 15 % : 3,3 % (4,0 %). Plafond : dépassé
+// par 16 % des ventes de gants à mauvais float (4,5 % avec le 90e centile brut, gonflé par les meilleurs floats) et par 15 %
+// des ventes d'items sans float (29 % : le 90e centile brut des 7 jours est en retard sur un marché qui monte).
+const REF = { HL: 2, FLOOR: 0.1, BW: 0.2, OUT: 0.3, WCAP: 3, CAP_PRIOR: 0.10, CAP_N0: 5, CAP_MIN: 0.03, CAP_MIN_SALES: 5 };
+// Ventes d'un item préparées une fois (log du prix, minute, position du float, vente à part), et résultats déjà calculés
+// par float et par minute : la page recalcule toutes les offres à chaque changement de filtre.
+const REF_PREP = typeof WeakMap !== "undefined" ? new WeakMap() : null;
+function refPrep(it, b) {
+  let P = REF_PREP && REF_PREP.get(b);
+  if (P && P.it === it && P.S === b.sales_t_x) return P;
+  const F = hasFloat(it.n), fn = F && it.n.includes("(Factory New)"), all = [], clean = [];
+  for (const s of b.sales_t_x) {
+    const w = F && s.length > 2 && s[2] >= 0 ? s[2] / 1e4 : NaN;
+    const e = { lp: Math.log(s[0] / 100), min: s[1], u: F ? uOf(it, w) : NaN, apart: s[3] > 0 || (fn && w < 0.01) };
+    all.push(e);
+    if (!e.apart) clean.push(e);
+  }
+  P = { it, S: b.sales_t_x, F, g: F ? floatGroup(it) : 0, all, clean, use: clean.length >= 3 ? clean : all,
+    eur: Math.exp(medianArr(all.map(e => e.lp))), res: new Map() };    // eur : niveau de prix de l'item (prime de float)
+  if (REF_PREP) REF_PREP.set(b, P);
+  return P;
+}
+function refPrice(it, b, u0, nowMs) {
+  if (!it || !b || !b.sales_t_x || !b.sales_t_x.length) return null;
+  const P = refPrep(it, b), nowMin = Math.floor((nowMs || Date.now()) / 60000);
+  const uKnown = P.F && u0 >= 0, key = (uKnown ? u0 : -1) + "|" + nowMin;
+  let r = P.res.get(key);
+  if (r) return r;
+  const use = P.use, p0 = uKnown ? floatPrem(P.g, u0, P.eur) : 0;
+  const adj = use.map(e => e.lp - (P.F ? floatPrem(P.g, e.u, P.eur) : 0) + p0);
+  const m = medianArr(adj);
+  let keep = adj.map(a => Math.abs(a - m) <= REF.OUT);
+  if (!keep.some(x => x)) keep = keep.map(() => true);
+  const v = [], wt = [];
+  use.forEach((e, i) => {
+    if (!keep[i]) return;
+    let w = Math.pow(0.5, Math.max(0, (nowMin - e.min) / 1440) / REF.HL) + REF.FLOOR;
+    if (uKnown) { const du = ((e.u >= 0 ? e.u : u0) - u0) / REF.BW; w *= Math.exp(-0.5 * du * du); }
+    v.push(adj[i]); wt.push(w);
+  });
+  if (wt.length >= 3) {                                   // aucune vente ne pèse plus du tiers du total
+    for (let k = 0; k < 3; k++) {
+      let t = 0;
+      for (const x of wt) t += x;
+      for (let i = 0; i < wt.length; i++) wt[i] = Math.min(wt[i], t / REF.WCAP);
+    }
+  }
+  const med = wQuantile(v, wt, 0.5), q90 = wQuantile(v, wt, 0.9);
+  let sw = 0, sw2 = 0;
+  for (const x of wt) { sw += x; sw2 += x * x; }
+  const neff = sw * sw / sw2, d = (neff * (q90 - med) + REF.CAP_N0 * REF.CAP_PRIOR) / (neff + REF.CAP_N0);
+  r = { med: Math.exp(med), cap: Math.exp(med + Math.max(d, REF.CAP_MIN)), n: v.length, nAll: P.all.length,
+    apart: P.all.length - P.clean.length, outliers: use.length - v.length, usedApart: use === P.all && P.clean.length < P.all.length,
+    u0: uKnown ? u0 : NaN, prem: p0, eur: P.eur };
+  if (P.res.size > 64) P.res.clear();
+  P.res.set(key, r);
+  return r;
+}
+// Ce qui ne dépend que de l'item et du float visé (calculé une fois par item et par float) : ventes tradables par jour D
+// (flux, 7 j ; avec moins de 24 h de flux, λ de l'API comme lambdaOf), prix de référence (ref = refPrice(…) pour le float u0,
+// au moins 3 ventes ; sans ref, médiane brute des ventes tradables), float et sa position, catégorie, annonces tradables.
+function delaiItem(it, b, hoursCovered, ref, u0) {
   const hc = hoursCovered > 0 ? hoursCovered : 0;
   const S7 = b.sales_t_7d || 0;
   const D = hc >= 24 ? S7 / (Math.min(hc, 168) / 24) : lambdaOf(it, b, hc);
@@ -238,16 +378,19 @@ function delaiItem(it, b, hoursCovered) {
   // nouvelles annonces tradables moins chères que R attendues par jour : arrivées (7 j) × part sous R
   const arrQ = b.arr_t_q && b.arr_t_7d > 0 && hc > 0 ? b.arr_t_q.map(x => x / 100) : null;
   const arrPerDay = arrQ ? b.arr_t_7d / (Math.min(hc, 168) / 24) : 0;
+  const uu = F && u0 >= 0 ? u0 : 0.7;                       // float inconnu : comme à l'apprentissage
   const x = { LD, LD_F: LD * F, norel: medOk ? 0 : 1, F, g_cont: cat === "Container" ? nf : 0, g_stick: cat === "Sticker" ? nf : 0,
-    g_agent: cat === "Agent" ? nf : 0, LQ: LQ * nf, LQ_F: LQ * F };
+    g_agent: cat === "Agent" ? nf : 0, LQ: LQ * nf, LQ_F: LQ * F,
+    top_F: F * Math.max(0.1 - uu, 0) * 10, bad_F: F * Math.max(uu - 0.6, 0) / 0.4 };
   let s = 0;
   for (const k in x) s += C[k] * x[k];
-  return { D, med: medOk ? q[1] / 100 : null, F, cat, arrQ, arrPerDay, x, s, gapUnknown: gapUnknownOf(b.q_t) };
+  const med = !medOk ? null : ref && ref.med > 0 ? ref.med : q[1] / 100;
+  return { D, med, F, cat, arrQ, arrPerDay, x, s, gapUnknown: gapUnknownOf(b.q_t) };
 }
 // Variables du modèle pour une revente au prix R (€), l'annonce suivante étant au prix wall (Infinity s'il n'y en a aucune,
 // null si son prix est inconnu) : s = somme des coefficients × variables. pre = delaiItem(…) déjà calculé pour cet item.
 function delaiVars(it, b, R, wall, hoursCovered, pre) {
-  const P = pre || delaiItem(it, b, hoursCovered), C = DELAI.coef, F = P.F;
+  const P = pre || delaiItem(it, b, hoursCovered, refPrice(it, b, NaN, Date.now()), NaN), C = DELAI.coef, F = P.F;
   const rel = P.med ? clamp(Math.log(R / P.med), -1.5, 1.5) : 0;
   const gap = wall === null ? P.gapUnknown : isFinite(wall) ? clamp(Math.log(Math.max(wall, R) / R), 0, 0.7) : 0.7;
   const LP = Math.log(Math.max(R, 0.01));
@@ -360,11 +503,28 @@ function lotLamFor(ch, j, u) {
   ch.cache.set(key, v);
   return v;
 }
+// Plafond de revente d'un lot : haut des ventes ramenées au float du lot (refPrice, au moins 5 ventes tradables en 7 jours),
+// sinon comme avant (capOf : 90e centile brut, ou prix « Très rapide » sans concurrent) ; pour les items sans float, au plus
+// le plafond de prix de Skinport.
+function capFor(it, b, ref, lam, m, pr) {
+  let cap = ref && (b.sales_t_7d || 0) >= REF.CAP_MIN_SALES
+    ? { c: floorCents(ref.cap), src: "haut des ventes" + (ref.u0 >= 0 ? " ramenées à ce float" : ""), ref: true }
+    : capOf(it, b, lam, m, pr);
+  const spc = spCapOf(it, b);
+  if (spc && (!cap || spc.c < cap.c - 1e-9)) {
+    cap = { c: spc.c, src: "plafond de Skinport : " + spc.mult + " × le prix suggéré (" + spc.sp.toFixed(2) + " €)", sp: spc };
+  }
+  return cap;
+}
+
 // Délais de revente de n exemplaires à R (€), mur à wall, avec u annonces moins chères devant (elles partent d'abord).
 // Tk = délai médian (heures réelles) pour que les n partent ; tFor(j) = délai médian pour que j des nôtres soient partis ;
 // pWithin(H, j) = probabilité qu'au moins j des nôtres soient partis en H heures (j = n par défaut).
 function delaiLot(it, b, R, wall, n, u, ctx) {
-  const x = delaiVars(it, b, R, wall, ctx.hc, ctx.pre), es = Math.exp(x.s);
+  // ctx.pre = delaiItem(…) déjà calculé pour l'item et le float du lot ; sinon calculé ici pour le float ctx.u0 (position dans
+  // l'usure du pire exemplaire ; absent : inconnu)
+  const pre = ctx.pre || delaiItem(it, b, ctx.hc, refPrice(it, b, ctx.u0, ctx.nowMs), ctx.u0);
+  const x = delaiVars(it, b, R, wall, ctx.hc, pre), es = Math.exp(x.s);
   const fam = x.F ? "f" : "nf", P = DELAI.lot[fam];
   const k = Math.max(1, n), ahead = Math.max(0, Math.round(u || 0));
   const g = k === 1 ? 1 : P.c * Math.pow(k, P.gamma), ch = lotChain(k, fam);   // un exemplaire seul : modèle tel qu'appris
@@ -425,12 +585,6 @@ function bestLot(it, b, ctx) {
   const lam = lambdaOf(it, b, ctx.hc);
   const m = medianOf(it, b);
   if (!(lam > 0) || !(m > 0)) return null;
-  let cap = capOf(it, b, lam, m, pr);
-  const spc = spCapOf(it, b);
-  if (spc && (!cap || spc.c < cap.c - 1e-9)) {
-    cap = { c: spc.c, src: "plafond de Skinport : " + spc.mult + " × le prix suggéré (" + spc.sp.toFixed(2) + " €)", sp: spc };
-  }
-  if (!cap || !(cap.c > 0)) return null;
   const L = levelsOf(b);
   if (!L.length) return null;
   const exported = L.reduce((a, l) => a + (l.unknown ? 0 : l.n), 0);
@@ -441,13 +595,37 @@ function bestLot(it, b, ctx) {
   const uf = complete ? null : ufloorOf(b);
   const unit = { minEur: 0.01, minPct: ctx.minPct || 0 };     // marge de chaque annonce ; ctx.minEur = gain du lot
   const H = ctx.horizonH + 1e-9;
-  const dctx = { hc: ctx.hc, nowMs: ctx.nowMs, dclock: ctx.dclock || delaiClock(ctx.nowMs || Date.now()), pre: delaiItem(it, b, ctx.hc) };
+  const dctx = { hc: ctx.hc, nowMs: ctx.nowMs, dclock: ctx.dclock || delaiClock(ctx.nowMs || Date.now()), pre: null };
+  // Float du lot : le pire des exemplaires (position dans l'usure la plus haute), inconnu si l'un d'eux l'est (annonce pas
+  // vue dans le flux, ou au-delà des annonces exportées une à une) : prix de référence prudent (pire float).
+  const F = hasFloat(it.n), trad = b.tradable || [], byU = new Map();
+  let ti = 0, uMax = -1, wWorst = null, uUnknown = false;
+  const forU = u0 => {
+    const key = u0 >= 0 ? u0 : -1;
+    let v = byU.get(key);
+    if (!v) {
+      const ref = refPrice(it, b, u0, ctx.nowMs);
+      v = { ref, cap: capFor(it, b, ref, lam, m, pr), pre: delaiItem(it, b, ctx.hc, ref, u0) };
+      byU.set(key, v);
+    }
+    return v;
+  };
   let best = null, cost = 0, k = 0;
   for (let j = 0; j < (ctx.firstLevel ? Math.min(1, L.length) : L.length); j++) {
     const lv = L[j];
     if (ctx.budget > 0 && cost + lv.p * lv.n > ctx.budget + 1e-9) break;
     cost += lv.p * lv.n;
     k += lv.n;
+    if (F) {
+      for (let i = 0; i < lv.n; i++) {
+        const x = lv.unknown ? null : trad[ti++], u = x && x[2] != null ? uOf(it, x[2]) : NaN;
+        if (!(u >= 0)) uUnknown = true;
+        else if (u > uMax) { uMax = u; wWorst = x[2]; }
+      }
+    }
+    const fu = forU(F && !uUnknown ? uMax : NaN), cap = fu.cap;
+    if (!cap || !(cap.c > 0)) continue;
+    dctx.pre = fu.pre;
     let wall, wallKind;
     if (j + 1 < L.length) { wall = L[j + 1].p; wallKind = L[j + 1].unknown ? "api" : "connue"; }
     else if (truncated) break;
@@ -475,13 +653,13 @@ function bestLot(it, b, ctx) {
       best = { k, j, R: s.R, netR, cost, gain, U: s.U, d: s.d, Tk: s.T, T1: s.d.T1, pAll: s.d.pWithin(ctx.horizonH),
         p24: s.d.pWithin(24, 1), D: s.d.x.D, nu: s.d.x.nu, med: s.d.x.med, relMed: s.d.x.med ? s.R / s.d.x.med - 1 : null,
         wall, wallKind, wallLv, lowered, gapU: wallKind === "inconnue" ? dctx.pre.gapUnknown : null,
-        capped: !lowered && cap.c <= wall - 0.01 + 1e-9, capSrc: cap.src, cap: cap.c, capSp: cap.sp || null, lam, m };
+        capped: !lowered && cap.c <= wall - 0.01 + 1e-9, capSrc: cap.src, cap: cap.c, capSp: cap.sp || null, capRef: !!cap.ref, lam, m,
+        ref: fu.ref, u0: F && !uUnknown ? uMax : null, w0: F && !uUnknown ? wWorst : null, uUnknown: F && uUnknown };
     }
   }
   if (!best || (!ctx.anyMargin && best.gain < (ctx.minEur || 0) - 1e-9)) return null;
   best.levels = L.slice(0, best.j + 1).map(l => Object.assign({}, l, { gain: best.netR - l.p }));
   // Exemplaires un par un, dans l'ordre de revente (usure tirée des annonces exportées une à une, s'il y en a).
-  const trad = b.tradable || [];
   best.units = [];
   let known = 0;
   for (const l of best.levels) {
@@ -730,6 +908,7 @@ const API = {
   accept, lambdaOf, medianOf, capOf, rhoOf, fracBelow, nuOf, buildClock, hoursFor, salesWithin, probAtLeast,
   levelsOf, UFLOOR_MAX_AGE_MIN, ufloorOf, unknownBelow, minResale, bestLot, sigmaOf, DELAI, hasFloat, delaiItem, delaiVars,
   delaiRates, lamOfAct, actOfLam, delaiClock, lotChain, lotProb, lotLamFor, delaiLot, U_MAX, SP_CAP_SWITCH, spCapOf, gapUnknownOf,
+  WEAR_RANGE, uOf, FPREM, floatGroup, floatPrem, medianArr, wQuantile, REF, refPrice, capFor,
   tpFactor, tpNowPrice, tpOffers, feedProblem, PATTERN_FAMILIES, patternFamily, isPatternItem, PAT_FAMILY_LABEL,
   fmtPatX, durTxt, fmtWhen, listedInfo, lotOld, lotListedInfo, patLocked, patLockOk, patStatusOf, nbsp, verifRequest,
   hmsTxt, eurC, verifUnitTxt, verifText

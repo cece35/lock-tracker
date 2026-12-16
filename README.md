@@ -962,19 +962,52 @@ Elle ne contient ni données ni secret.
 Pour chaque skin, la page essaie d'acheter les k annonces les moins chères.
 
 **Revente visée** : 1 centime sous l'annonce suivante (le « mur »).
-- Elle est plafonnée au haut des ventes récentes : 90e centile des ventes tradables vues dans le flux, ou à défaut le prix « Très rapide » sans concurrent.
+- Elle est plafonnée au haut des ventes récentes ramenées au float du lot (voir « Prix de référence et float » ci-dessous). Avec moins de 5 ventes tradables en 7 jours, le plafond est le prix « Très rapide » sans concurrent.
+- Pour les items sans float (caisses, stickers, agents…), elle ne dépasse pas non plus le plafond de prix de Skinport : 2 × le prix suggéré, 3 × à partir de 1,50 €.
 - Si le lot ne part pas dans le délai, la revente est baissée tant que la marge tient.
 
-**File d'attente.** Nos exemplaires partent l'un après l'autre :
-- au rythme `λ^0,8 · A(prix / prix typique)` du modèle « Très rapide » ;
-- avec λ = l'estimation de l'API complétée par les ventes vues dans le flux ;
-- modulé par l'activité selon l'heure, mesurée dans le flux.
+**Délai de vente** (16/12/2026) : modèle appris sur le flux, décrit au-dessus de `DELAI` dans `annonces-core.js` et repris par les notifs du VM (`delai.py`). Variables : ventes tradables par jour, prix par rapport au prix de référence, position du float dans son usure, écart avec l'annonce suivante, nouvelles annonces moins chères attendues, catégorie, heure.
 
 Deux sortes d'annonces passent devant nous :
 - les nouvelles annonces moins chères attendues (rythme mesuré dans le flux) ;
 - les annonces inconnues moins chères, estimées d'après l'API. La moitié des annonces coûte moins que la médiane, réparties entre le min et la médiane. Un réglage permet de les ignorer.
 
 **Choix du lot** : le k qui maximise le gain total, avec la marge minimale (en € et en %, après commission) sur chaque annonce, le délai (24 ou 48 h) et le budget.
+
+## Prix de référence et float (16/12/2026)
+
+Le prix habituel d'un item (`refPrice`) se calcule pour le float du lot, celui de son pire exemplaire. Il part des ventes tradables des 7 derniers jours vues dans le flux (`sales_t_x` de `book.json`, les 200 plus récentes) :
+- les ventes **à part** sont écartées : stickers, charms, name tag, Factory New sous 0,01 (vendus jusqu'à 11 fois le prix habituel sous 2 €). S'il reste moins de 3 ventes, on les garde toutes ;
+- chaque vente est **ramenée au float du lot** par la prime de float (`floatPrem`) ;
+- les ventes **hors normes** sont écartées : plus de ×1,35 ou moins de ×0,74 de la médiane des autres ;
+- reste une **médiane pondérée** : le poids d'une vente est divisé par 2 tous les 2 jours (plus un fond de 0,1), et réduit pour les floats éloignés (gaussienne de 0,2 en position d'usure) ;
+- aucune vente ne pèse plus du tiers du total. Sinon, dans un marché mince, une seule vente récente faisait le prix. C'est quand le prix de référence dépasse nettement la médiane simple que naissent les offres trop belles : sur les ventes test où il la dépasse de plus de 10 %, 21 % étaient surestimées de plus de 15 % ; avec cette limite, 13 % (18 % au lieu de 34 % avec 3 à 5 ventes). L'erreur médiane d'ensemble passe de 3,2 à 3,3 %.
+
+Le plafond de revente est le 90e centile pondéré de ces ventes, rétréci vers +10 % quand elles sont peu nombreuses, au moins +3 %. Un float inconnu (annonce au min de l'API) prend le prix d'un mauvais float.
+
+**Position du float** : 0 pour le meilleur float possible de l'usure, 1 pour le pire. Les bornes de l'usure sont ramenées à la vraie plage de float du skin quand elle est plus étroite (`fr` de `skins.json`, d'après `min_float` / `max_float` du catalogue public ByMykel).
+
+**Prime de float**, mesurée sur les ventes d'un même skin et d'une même semaine. Elle grandit avec le prix du skin :
+
+| | meilleur float | jusqu'à |
+|---|---|---|
+| armes | +5 % vers 1 €, +8 % vers 5 €, +10 % à partir de 20 € | 35 % de l'usure |
+| gants | +30 % sous 20 €, +40 % vers 50 €, +46 % au-dessus de 130 € | 80 % de l'usure |
+| couteaux | rien de mesurable | |
+
+**Vérifié** sur les ventes tradables du 07 au 15/12, chacune prédite avec les 7 jours d'avant :
+
+| | erreur médiane | avec la médiane simple d'avant |
+|---|---|---|
+| items à float | 3,3 % | 4,0 % |
+| meilleurs floats au-dessus de 10 € | 6,0 % | 10,9 % |
+| items sans float | 1,7 % | 3,0 % |
+
+Prix surestimés de plus de 15 % : 4,5 % des ventes d'items à float (4,7 % avec la médiane simple).
+
+Le plafond est dépassé par 16 % des ventes de gants à mauvais float. Le 90e centile brut, gonflé par les meilleurs floats, n'était dépassé que par 4,5 % d'entre elles : il visait trop haut pour un mauvais float. Pour les items sans float, le nouveau plafond est dépassé par 15 % des ventes, contre 29 % pour le 90e centile brut, en retard sur un marché qui monte.
+
+Avec ce prix et la position du float, la part de vendus à 48 h prévue pour les meilleurs floats au-dessus de 20 € est de 37 %, pour 40 % en réalité ; sans le float, elle était de 30 %.
 
 ## Mise en vente (25/11/2026)
 
@@ -985,7 +1018,7 @@ Une annonce intéressante part en général en moins de 24 h. La colonne **Mise 
   - « ≤ 11:40, après 09:10 » : une annonce moins chère la cachait ; elle est apparue entre les deux.
   - « peut-être bien avant » : le min était déjà à ce prix ou moins au début de l'historique.
 - **« ⚠ prix peut-être baissé »** (27/11/2026) : prix vu il y a plus de 24 h. Le flux ne signale pas les baisses de prix : mesuré du 19 au 27/11 sur les annonces vues puis vendues, ~45 % de celles vendues après 1 à 3 jours en vente l'ont été à un autre prix que celui vu (64 à 70 % après 3 jours), presque toujours plus bas (−5 à −13 % en médiane). Affiché sur les annonces d'un lot, les offres trade-protect et les patterns rares encore en vente ; **« ⚠ mur pas revu depuis 24 h »** sous la revente visée quand l'annonce suivante est dans ce cas (la revente visée serait alors trop haute). Le 27/11, 89 % des annonces tradables connues avaient plus de 24 h, et 9 des 11 lots (inconnues ignorées) avaient un mur dans ce cas.
-- Dans `book.json`, les annonces `tradable` et `tp` sont `[prix, âge, usure, mise en vente, 1re apparition, prix d'avant]`, les niveaux `levels_t` `[prix, nombre, âge, dernière mise en vente, nombre au prix pas revu depuis 24 h]`, et `api_floor_t_when` = `[S, R, plus ancienne]`.
+- Dans `book.json`, les annonces `tradable` et `tp` sont `[prix, âge, usure, mise en vente, 1re apparition, prix d'avant]`, les niveaux `levels_t` `[prix, nombre, âge, dernière mise en vente, nombre au prix pas revu depuis 24 h]`, et `api_floor_t_when` = `[S, R, plus ancienne]`. Les ventes tradables `sales_t_x` (16/12/2026) sont `[prix, minute (ms / 60 000)]`, ou `[prix, minute, usure × 10 000 (−1 si inconnue), 1 si stickers / charms / name tag]` pour les items à float et les ventes à part.
 
 ## Offres trade-protect
 
