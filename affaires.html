@@ -272,8 +272,9 @@
   <details class="help" id="help">
     <summary>Comment lire cette page</summary>
     <p><b>Une offre</b> = acheter les annonces les moins chères d'un skin (toutes celles d'un même prix) et les revendre
-    <b>1 centime sous l'annonce suivante</b>, sans dépasser le haut des ventes récentes ni, pour les items sans float
-    (caisses, stickers, agents…), le plafond de Skinport (2 × le prix suggéré, 3 × à partir de 1,50 € de prix suggéré),
+    <b>1 centime sous l'annonce suivante</b>, sans dépasser le haut des ventes récentes (ramenées au float du lot, voir
+    <b>prix de référence</b>) ni, pour les items sans float (caisses, stickers, agents…), le plafond de Skinport (2 × le
+    prix suggéré, 3 × à partir de 1,50 € de prix suggéré),
     baissé si besoin pour que tout parte dans le délai choisi. Les annonces viennent du carnet du VM (flux live Skinport
     enregistré par le téléphone) ; la moins chère est toujours connue en prix grâce à l'API (« min API, pas vue » : on ne
     connaît ni son heure exacte ni son usure).</p>
@@ -282,13 +283,24 @@
     Tri par défaut : les skins chers qui se vendent vite remontent autant que les petites affaires.</p>
     <p><b>Vente</b> = délai médian (1 chance sur 2) pour le 1er et le dernier exemplaire, et probabilité que tout parte dans
     le délai. Calcul appris sur le flux depuis le 26/11 (15 829 annonces mises en vente moins cher que toutes les autres,
-    comme une revente, et ce qu'elles sont devenues) : ventes tradables par jour de l'item, prix par rapport à la médiane
-    des ventes, écart avec l'annonce suivante, nouvelles annonces moins chères attendues, catégorie, heure (calme la nuit,
-    pic le soir) ; un acheteur prend souvent plusieurs exemplaires d'un lot (sans float : en moyenne ~60 % de ce qui
-    reste, tout le lot près d'une fois sur deux). Vérifié sur des annonces que le calcul n'avait pas vues (07 au 15/12) : à
-    6 h / 24 h / 48 h, 18 / 34 / 43 % vendues, 17 / 32 / 40 % prévues (l'ancien calcul : 7 / 19 / 29 %). Le marché varie
-    d'un jour à l'autre (±10 points à 48 h). <b>Sélection</b> : les offres qui rapportent le plus par euro et par jour,
-    jusqu'au budget.</p>
+    comme une revente, et ce qu'elles sont devenues) : ventes tradables par jour de l'item, prix par rapport au prix de
+    référence, position du float dans son usure, écart avec l'annonce suivante, nouvelles annonces moins chères attendues,
+    catégorie, heure (calme la nuit, pic le soir) ; un acheteur prend souvent plusieurs exemplaires d'un lot (sans
+    float : en moyenne ~60 % de ce qui reste, tout le lot près d'une fois sur deux). Vérifié sur des annonces que le calcul
+    n'avait pas vues (07 au 15/12) : à 6 h / 24 h / 48 h, 18 / 34 / 43 % vendues, 17 / 32 / 40 % prévues (le calcul d'avant
+    le 16/12 : 7 / 19 / 29 %) ; au-dessus de 20 €, meilleurs floats de l'usure 40 % vendus à 48 h pour 37 % prévus (30 %
+    sans tenir compte du float), pires floats 33 % pour 35 %. Le marché varie d'un jour à l'autre (±10 points à 48 h).
+    <b>Sélection</b> : les offres qui rapportent le plus par euro et par jour, jusqu'au budget.</p>
+    <p><b>Prix de référence</b> = prix habituel de l'item pour le float du lot (celui de son pire exemplaire), d'après ses
+    ventes tradables des 7 derniers jours vues dans le flux : sans les ventes à part (stickers, charms, name tag, Factory New
+    sous 0,01, vendus jusqu'à 11 fois le prix habituel) ni les ventes hors normes (plus de ×1,35 ou moins de ×0,74 des
+    autres), chaque vente ramenée au float du lot (un meilleur float se vend plus cher, d'autant plus que le skin est cher :
+    jusqu'à +10 % pour une arme à partir de 20 €, +46 % pour des gants au-dessus de 130 €, rien de mesurable pour les
+    couteaux), les ventes récentes et de floats proches comptant plus, sans qu'une vente pèse plus du tiers du total (une
+    seule vente récente ne fait pas le prix d'un marché mince). Le plafond de revente est le haut de ces ventes. Float
+    inconnu (annonce pas vue dans le flux) : prix d'un mauvais float. Vérifié sur les ventes du 07 au 15/12 : erreur
+    médiane 3,3 % pour les items à float (4,0 % avec la médiane simple d'avant), 6 % pour les meilleurs floats au-dessus de
+    10 € (11 %), 1,7 % pour les items sans float (3,0 %).</p>
     <p><b>Annonces pas vues dans le flux</b> : celles mises en vente avant le début de l'enregistrement et jamais modifiées.
     « Ignorées » (défaut) : plus d'offres, mais regarde la page Skinport avant d'acheter (bouton <b>Skinport</b> : annonces
     triées par prix). « Estimées » : on suppose qu'une partie d'entre elles est moins chère que notre revente (prudent).</p>
@@ -820,7 +832,8 @@
   }
 
   function wallTxt(lot) {
-    return lot.lowered ? "baissée pour partir en " + hz(S.horizon) : lot.capped ? (lot.capSp ? "plafond Skinport" : "plafond : haut des ventes")
+    return lot.lowered ? "baissée pour partir en " + hz(S.horizon) : lot.capped ? (lot.capSp ? "plafond Skinport"
+      : lot.capRef && lot.w0 !== null ? "plafond : haut des ventes à ce float" : "plafond : haut des ventes")
       : lot.wallKind === "connue" ? "1 ct sous " + eur(lot.wall) : lot.wallKind === "api" ? "1 ct sous le min API"
       : lot.wallKind === "inconnues" ? "1 ct sous le reste du marché" : "aucune annonce au-dessus";
   }
@@ -888,6 +901,22 @@
     return card;
   }
 
+  // Prix de référence du lot (refPrice) : prix habituel pour le float du pire exemplaire, ventes comptées et écartées.
+  function refTxt(lot) {
+    if (lot.relMed === null) return ", trop peu de ventes pour un prix de référence";
+    const r = lot.ref, pl = n => n > 1 ? "s" : "";
+    let t = ", revente à " + pct(lot.relMed) + " du prix de référence (" + eur(lot.med);
+    if (r) {
+      t += lot.w0 !== null ? " pour le float " + lot.w0.toFixed(4).replace(".", ",") : lot.uUnknown ? ", float inconnu : prix d'un mauvais float" : "";
+      t += " ; " + r.n + " vente" + pl(r.n) + " comptée" + pl(r.n);
+      if (r.usedApart) {
+        if (r.apartKept) t += ", dont " + r.apartKept + " à part (stickers, charms, name tag, FN sous 0,01 : trop peu de ventes sans)";
+      } else if (r.apart) t += ", " + r.apart + " à part écartée" + pl(r.apart) + " (stickers, charms, name tag, FN sous 0,01)";
+      if (r.outliers) t += ", " + r.outliers + " hors normes écartée" + pl(r.outliers);
+    }
+    return t + ")";
+  }
+
   function offerDetail(r, vf) {
     const { b, lot } = r, now = Date.now(), d = el("div", "detail");
     const why = lot.lowered ? "baissée sous " + (isFinite(lot.wall) ? "l'annonce suivante (" + eur(lot.wall) + ")" : "le plafond") + " pour que tout parte en " + hz(S.horizon)
@@ -899,7 +928,7 @@
       "Revente visée " + eur(lot.R) + " : " + why,
       "coût " + eur(lot.cost) + " → revente nette " + eur(lot.netR * lot.k) + " = " + signed(lot.gain),
       "ventes tradables ≈ " + num(lot.D, lot.D < 10 ? 1 : 0) + "/j (" + (b.sales_t_7d || 0) + " vues dans le flux en 7 j)"
-        + (lot.relMed !== null ? ", revente à " + pct(lot.relMed) + " de leur médiane (" + eur(lot.med) + ")" : ", trop peu de ventes pour une médiane"),
+        + refTxt(lot),
       "1re vente sous 24 h : " + Math.round(lot.p24 * 100) + " % ; nouvelles annonces moins chères attendues ≈ " + num(lot.nu, 1) + "/j",
       lot.gapU !== null ? "prix de l'annonce suivante inconnu (pas vue dans le flux) : délai calculé avec l'écart habituel pour "
         + (b.q_t || 0) + " annonces, ≈ " + num((Math.exp(lot.gapU) - 1) * 100, 1) + " % au-dessus" : "",

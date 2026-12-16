@@ -16,9 +16,11 @@ const flat = A.buildClock(new Array(24).fill(1), Date.UTC(2026, 10, 20, 12));
 // Heure fixe (20/11 12:00 UTC) : les délais dépendent de l'heure (activité), pas de celle où les tests tournent.
 const T0 = Date.UTC(2026, 10, 20, 12);
 const ctx = (o) => Object.assign({ minEur: 0.5, minPct: 5, horizonH: 48, budget: 0, hc: 0, nowMs: T0 }, o);
-const dctx = (o) => Object.assign({ hc: 0, nowMs: T0 }, o);
 const item = (o) => Object.assign({ n: "AK-47 | Test (Field-Tested)", p: "https://skinport.com/market?item=x&cat=Rifle",
   xl: 40, xs: 8.5, ask: 3, min: 3, xf: 2.99 }, o);
+// float des annonces de test (0,25 en Field-Tested : 43 % de l'usure), celui du lot pour delaiLot
+const U25 = A.uOf(item(), 0.25);
+const dctx = (o) => Object.assign({ hc: 0, nowMs: T0, u0: U25 }, o);
 const L = (...prices) => prices.map(p => [Math.round(p * 100), 60, 0.25]);
 const L3 = L;
 
@@ -150,8 +152,9 @@ test("marge minimale : gain du lot en €, marge de chaque annonce en %", () => 
 });
 
 test("nouvelles annonces moins chères attendues : elles passent devant", () => {
-  const b = example(); b.sales_7d = 40; b.arr_t_7d = 100; b.arr_t_q = [100, 150, 200, 250, 300, 350, 400, 450, 500, 600, 800];
-  assert.strictEqual(A.bestLot(item(), b, ctx({ hc: 24 })), null, "100 annonces/jour sous la revente : trop lent");
+  // (100 à 150 par jour : cas limites, le lot part juste avant ou juste après 48 h selon la version du modèle)
+  const b = example(); b.sales_7d = 40; b.arr_t_7d = 200; b.arr_t_q = [100, 150, 200, 250, 300, 350, 400, 450, 500, 600, 800];
+  assert.strictEqual(A.bestLot(item(), b, ctx({ hc: 24 })), null, "200 annonces/jour sous la revente : trop lent");
   b.arr_t_q = b.arr_t_q.map(x => x + 1000);          // toutes au-dessus de la revente : aucun effet
   assert.strictEqual(A.bestLot(item(), b, ctx({ hc: 24 })).k, 7);
 });
@@ -169,15 +172,17 @@ test("niveaux de prix : un lot de 65 au même prix n'est plus caché par la limi
   assert.deepStrictEqual(Lv.map(l => [l.p, l.n]), [[0.13, 65], [0.2, 21]]);
   assert.deepStrictEqual(JSON.parse(JSON.stringify(A.levelsOf({ tradable: L3(3, 3, 3.5), api_floor_t: 250 }).map(l => [l.p, l.n, l.unknown]))),
     [[2.5, 1, true], [3, 2, false], [3.5, 1, false]], "ancien format : annonces regroupées par prix");
-  // 65 caisses revendues 1 ct sous les annonces à 0,20 € : délai médian ≈ 2 jours ; sur 48 h, revente baissée
+  // 65 caisses revendues 1 ct sous les annonces à 0,20 € : délai médian ≈ 2 jours ; sur 24 h, revente baissée (sur 48 h :
+  // cas limite, 48,3 h avec le modèle du 16/12 matin, 37 h avec celui de l'après-midi)
   const lot = A.bestLot(recoil(), recoilBook(), ctx({ hc: 96, horizonH: 168 }));
   assert.ok(lot, "lot sous 7 jours");
   assert.strictEqual(lot.k, 65);
   near(lot.R, 0.19, 1e-9, "1 ct sous les annonces connues à 0,20 €");
   near(lot.gain, 65 * 0.19 * 0.92 - 65 * 0.13, 1e-9, "gain");
   assert.strictEqual(lot.units.length, 65);
-  const fast = A.bestLot(recoil(), recoilBook(), ctx({ hc: 96 }));
-  assert.ok(fast.lowered && fast.R < 0.19 && fast.Tk <= 48, "sur 48 h : revente baissée");
+  assert.ok(lot.Tk > 24 && lot.Tk < 72, "délai médian ≈ 2 jours : " + lot.Tk);
+  const fast = A.bestLot(recoil(), recoilBook(), ctx({ hc: 96, horizonH: 24 }));
+  assert.ok(fast.lowered && fast.R < 0.19 && fast.Tk <= 24, "sur 24 h : revente baissée");
 });
 
 test("délai : vérifié sur des reventes réelles du flux (Recoil Case 25/11, Kilowatt Case 15/12)", () => {
@@ -525,6 +530,149 @@ test("catégorie : ancien lien (cat=) et format actuel (/market/<catégorie>/)",
   // modèle des exemplaires identiques pour les caisses et stickers, avec le lien actuel
   assert.strictEqual(A.famOf({ p: "https://skinport.com/market/container/fracture-case?item=Fracture%20Case" }), A.FS.STACK);
   assert.strictEqual(A.famOf({ p: "https://skinport.com/market/rifle/ak-47?item=Redline" }), A.FS.SKINS);
+});
+
+// =====================================================================================
+// Float et prix de référence (16/12/2026)
+// =====================================================================================
+const MIN0 = Math.floor(T0 / 60000);                       // minute de T0 (« sales_t_x » : [prix_c, minute, usure × 1e4, à part])
+const sale = (eur, agoH, w, apart) => w === undefined ? [Math.round(eur * 100), MIN0 - Math.round(agoH * 60)]
+  : [Math.round(eur * 100), MIN0 - Math.round(agoH * 60), w === null ? -1 : Math.floor(w * 1e4), apart ? 1 : 0];
+
+test("position du float dans l'usure, avec la vraie plage de float du skin", () => {
+  const ak = { n: "AK-47 | Test (Field-Tested)" };
+  near(A.uOf(ak, 0.15), 0); near(A.uOf(ak, 0.38), 1); near(A.uOf(ak, 0.265), 0.5);
+  near(A.uOf(ak, 0.10), 0, 1e-12, "borné à 0"); near(A.uOf(ak, 0.5), 1, 1e-12, "borné à 1");
+  near(A.uOf({ n: "AK-47 | Redline (Minimal Wear)", fr: [0, 0.08] }, 0.075), 0.5, 1e-9, "MW d'un skin qui s'arrête à 0,08");
+  near(A.uOf({ n: "★ Driver Gloves | King Snake (Factory New)", fr: [0.06, 0.8] }, 0.065), 0.5, 1e-9, "FN d'un skin qui commence à 0,06");
+  assert.ok(isNaN(A.uOf({ n: "Kilowatt Case" }, 0.2)), "pas de float");
+  assert.ok(isNaN(A.uOf(ak, null)) && isNaN(A.uOf(ak, undefined)), "float inconnu");
+  assert.strictEqual(A.floatGroup({ n: "★ Driver Gloves | King Snake (Field-Tested)" }), 2);
+  assert.strictEqual(A.floatGroup({ n: "★ Hand Wraps | Slaughter (Minimal Wear)" }), 2);
+  assert.strictEqual(A.floatGroup({ n: "★ StatTrak™ Karambit | Fade (Factory New)" }), 1);
+  assert.strictEqual(A.floatGroup(ak), 0);
+});
+
+test("prime de float : plus forte pour les skins chers, plus forte pour les gants, nulle pour les couteaux", () => {
+  near(A.floatPrem(0, 0, 50), 0.114 * (1 - 0.05 / 0.35), 1e-9, "arme à 50 €, meilleur float");
+  near(A.floatPrem(0, 0.2, 50), 0.114 * (1 - 0.2 / 0.35), 1e-9);
+  near(A.floatPrem(0, 0.35, 50), 0); near(A.floatPrem(0, 0.9, 50), 0);
+  near(A.floatPrem(0, 0, 1), 0.05 * (1 - 0.05 / 0.35) + 0.007, 1e-9, "arme à 1 € : bonus du tout meilleur float");
+  near(A.floatPrem(2, 0, 130), 0.379, 0.001, "gants à 130 €, meilleur float : +38 % en log");
+  near(A.floatPrem(2, 0.2, 130), 0.256, 0.001); near(A.floatPrem(2, 0.5, 130), 0.128, 0.001); near(A.floatPrem(2, 0.8, 130), 0);
+  near(A.floatPrem(1, 0, 500), 0, 1e-12, "couteaux : pas d'effet mesurable");
+  assert.strictEqual(A.floatPrem(0, NaN, 50), 0, "float inconnu : pas de prime (prix d'un mauvais float)");
+  for (const g of [0, 2]) for (const eur of [1, 5, 20, 80, 300]) for (let u = 0; u < 1; u += 0.05)
+    assert.ok(A.floatPrem(g, u + 0.05, eur) <= A.floatPrem(g, u, eur) + 1e-12, "prime décroissante avec le float");
+  for (const eur of [1, 3, 10, 50, 200]) assert.ok(A.floatPrem(0, 0.1, eur * 2) >= A.floatPrem(0, 0.1, eur) - 1e-12, "plus cher : prime au moins aussi forte");
+});
+
+test("prix de référence : ventes à part (stickers, charms, nametag, FN sous 0,01) et ventes hors normes écartées", () => {
+  const caseIt = { n: "Test Case" };
+  const b1 = { sales_t_x: [1, 1.02, 0.98, 1.01, 0.99, 1, 1.03, 0.97, 1, 5].map((p, i) => sale(p, 10 + i)) };
+  const r1 = A.refPrice(caseIt, b1, NaN, T0);
+  near(r1.med, 1, 0.011, "la vente à 5 € ne compte pas"); assert.strictEqual(r1.outliers, 1); assert.strictEqual(r1.n, 9);
+  near(r1.cap, 1.03 * Math.exp(0.0), 0.04, "plafond près du haut des ventes normales");
+  const ak = { n: "AK-47 | Test (Field-Tested)" };
+  const b2 = { sales_t_x: [sale(10, 5, 0.3), sale(10.2, 6, 0.31), sale(9.9, 7, 0.32), sale(10.1, 8, 0.29), sale(10, 9, 0.3),
+    sale(30, 4, 0.3, true), sale(25, 5, 0.3, true), sale(14, 6, 0.3, true)] };
+  const r2 = A.refPrice(ak, b2, A.uOf(ak, 0.3), T0);
+  near(r2.med, 10, 0.21, "stickers écartés"); assert.strictEqual(r2.apart, 3); assert.strictEqual(r2.usedApart, false);
+  const fn = { n: "AK-47 | Test (Factory New)" };
+  const b3 = { sales_t_x: [sale(2, 5, 0.03), sale(2.1, 6, 0.04), sale(1.9, 7, 0.05), sale(22, 8, 0.0004)] };
+  const r3 = A.refPrice(fn, b3, NaN, T0);
+  assert.strictEqual(r3.apart, 1, "FN 0,0004 vendu 11 fois le prix : à part"); near(r3.med, 1.9, 0.21);
+  const b4 = { sales_t_x: [sale(10, 5, 0.3), sale(10.5, 6, 0.3), sale(12, 7, 0.3, true)] };
+  const r4 = A.refPrice(ak, b4, NaN, T0);
+  assert.strictEqual(r4.usedApart, true, "moins de 3 ventes normales : on garde tout"); assert.strictEqual(r4.n, 3);
+  assert.strictEqual(r4.apartKept, 1, "dont 1 vente à part comptée");
+  const b5 = { sales_t_x: [sale(10, 5, 0.3, true), sale(10.2, 6, 0.3, true), sale(9.9, 7, 0.3, true), sale(30, 8, 0.3, true), sale(10, 9, 0.3)] };
+  const r5 = A.refPrice(ak, b5, NaN, T0);
+  assert.deepStrictEqual([r5.usedApart, r5.n, r5.apart, r5.apartKept, r5.outliers], [true, 4, 4, 3, 1],
+    "4 ventes comptées dont 3 à part : celle à 30 € est hors normes, pas comptée parmi les ventes à part");
+  assert.strictEqual(A.refPrice(ak, {}, NaN, T0), null, "pas de ventes détaillées (carnet d'avant le 16/12) : rien");
+});
+
+test("prix de référence : les ventes récentes comptent plus (le marché monte de 2 à 4 % par semaine)", () => {
+  const caseIt = { n: "Test Case" };
+  const b = { sales_t_x: [10, 10, 10, 10, 10, 10].map(p => sale(p, 6 * 24)).concat([11, 11, 11, 11].map(p => sale(p, 2))) };
+  const r = A.refPrice(caseIt, b, NaN, T0);
+  near(r.med, 11, 1e-9, "6 ventes à 10 € il y a 6 jours, 4 à 11 € aujourd'hui : 11 €");
+});
+
+test("prix de référence : une seule vente récente ne fait pas le prix d'un marché mince", () => {
+  // Comme le Desert Eagle Cobalt Disruption FN du 16/12 : 3 ventes, 70,38 et 87,41 € il y a 6 jours, 110 € il y a 14 h.
+  // Avec les seuls poids de récence, la vente à 110 € pèse les 2/3 du total et fait le prix ; limitée au tiers : 87,41 €.
+  const caseIt = { n: "Test Case" };
+  const ventes = () => ({ sales_t_x: [sale(70.38, 6 * 24), sale(87.41, 6 * 24 - 1), sale(110, 14)] });
+  near(A.refPrice(caseIt, ventes(), NaN, T0).med, 87.41, 1e-9, "poids limité au tiers : la médiane des 3 ventes");
+  A.REF.WCAP = 1;                                         // sans limite (pour comparer)
+  near(A.refPrice(caseIt, ventes(), NaN, T0).med, 110, 1e-9, "sans limite : la vente récente fait le prix");
+  A.REF.WCAP = 3;
+});
+
+// Ventes réelles (tradables) des gants King Snake FT, du 08/12 au 16/12 08:18 UTC : [heure ms, prix c, usure]
+const KS_T = 1797409110736;
+const KS = [[1797212697790, 11995, 0.3797], [1797224293118, 12965, 0.2976], [1797260521606, 12954, 0.2986], [1797261938061, 13801, 0.2641],
+  [1797265666485, 13799, 0.2839], [1797273968670, 11985, 0.3741], [1797004422220, 13299, 0.2419], [1797011046071, 12660, 0.2785],
+  [1796815138211, 13082, 0.2434], [1797393400822, 14599, 0.2743], [1797400565689, 27742, 0.1566], [1797154062852, 13499, 0.2726],
+  [1796910014986, 10949, 0.3533], [1796945786761, 10798, 0.2589], [1797069111620, 11299, 0.3558], [1797089346998, 11995, 0.3016],
+  [1797090207000, 14499, 0.2380], [1797104544188, 13899, 0.2589], [1797331991089, 19102, 0.2056], [1797350138507, 11969, 0.3670],
+  [1797373212610, 10500, 0.3637]].sort((x, y) => x[0] - y[0]);
+const ksItem = () => ({ n: "★ Driver Gloves | King Snake (Field-Tested)", p: "https://skinport.com/market/gloves/driver-gloves?item=King-Snake",
+  fr: [0.06, 0.8], xl: 2.5, xs: 130, ask: 120, min: 120, xf: 125 });
+const ksBook = (o) => Object.assign({ q_t: 30, known_t: 3, tradable: [[11000, 60, 0.2938], [11200, 60, 0.36], [14700, 60, 0.21]],
+  levels_t: [[11000, 1, 60], [11200, 1, 60], [14700, 1, 60]], api_floor_t: null, sales_7d: 30, sales_t_7d: KS.length,
+  sale_p10_p50_p90_7d: [10500, 12965, 14599], arr_t_7d: 0, arr_t_q: null,
+  sales_t_x: KS.map(x => [x[1], Math.floor(x[0] / 60000), Math.floor(x[2] * 1e4), 0]) }, o);
+
+test("prix de référence ramené au float : gants King Snake FT (ventes réelles), float 0,2938 ≈ 127 €, pas 146 €", () => {
+  const it = ksItem(), b = ksBook();
+  const u = A.uOf(it, 0.2938);
+  near(u, (0.2938 - 0.15) / 0.23, 1e-9);
+  const r = A.refPrice(it, b, u, KS_T);
+  assert.ok(r.med > 120 && r.med < 135, "prix typique pour ce float : " + r.med);
+  assert.ok(r.outliers >= 1, "la vente à 277 € (float 0,157) est hors normes même ramenée à ce float");
+  assert.ok(r.cap < 145.99, "plafond sous le 90e centile brut (145,99 €) : " + r.cap);
+  const top = A.refPrice(it, b, A.uOf(it, 0.16), KS_T), bad = A.refPrice(it, b, A.uOf(it, 0.37), KS_T);
+  assert.ok(top.med > r.med && r.med > bad.med, "meilleur float : plus cher ; pire float : moins cher");
+  const unk = A.refPrice(it, b, NaN, KS_T);
+  assert.ok(unk.med <= bad.med * 1.03, "float inconnu : prix d'un mauvais float (prudent) : " + unk.med + " / " + bad.med);
+});
+
+test("lot : plafond et délai pour le float du pire exemplaire, prudent si un float est inconnu", () => {
+  const it = ksItem();
+  const one = A.bestLot(it, ksBook(), { minEur: 0, minPct: 0, horizonH: 168, budget: 0, hc: 168, nowMs: KS_T, firstLevel: true, anyMargin: true, keepSlow: true });
+  assert.ok(one && one.k === 1, "1 exemplaire (float 0,2938)");
+  near(one.u0, A.uOf(it, 0.2938), 1e-9);
+  assert.ok(one.capRef && one.cap === A.floorCents(A.refPrice(it, ksBook(), one.u0, KS_T).cap), "plafond = haut des ventes à ce float");
+  assert.ok(one.R <= one.cap + 1e-9 && one.R < 145.99, "revente visée sous l'ancien plafond (145,99 €) : " + one.R);
+  near(one.med, A.refPrice(it, ksBook(), one.u0, KS_T).med, 1e-9, "écart au prix de référence de ce float");
+  const two = A.bestLot(it, ksBook(), { minEur: 0, minPct: 0, horizonH: 168, budget: 0, hc: 168, nowMs: KS_T, anyMargin: true, keepSlow: true });
+  assert.ok(two.k === 2 && Math.abs(two.u0 - A.uOf(it, 0.36)) < 1e-9, "lot de 2 : float du pire (0,36)");
+  near(two.cap, A.floorCents(A.refPrice(it, ksBook(), two.u0, KS_T).cap), 1e-9, "plafond du pire float");
+  assert.ok(two.cap < one.cap, "pire float : plafond plus bas");
+  const d = A.delaiLot(it, ksBook(), two.R, two.wall, two.k, 0, { hc: 168, nowMs: KS_T, u0: two.u0 });
+  near(two.Tk, d.Tk, 1e-9, "même délai que delaiLot avec ce float");
+  const unk = A.bestLot(it, ksBook({ api_floor_t: 10900, q_t: 31 }), { minEur: 0, minPct: 0, horizonH: 168, budget: 0, hc: 168, nowMs: KS_T,
+    firstLevel: true, anyMargin: true, keepSlow: true });
+  assert.ok(unk.uUnknown && unk.u0 === null, "annonce au min de l'API (pas vue dans le flux) : float inconnu");
+  assert.ok(unk.cap <= one.cap + 1e-9, "float inconnu : plafond prudent");
+  const old = A.bestLot(it, ksBook({ sales_t_x: undefined }), { minEur: 0, minPct: 0, horizonH: 168, budget: 0, hc: 168, nowMs: KS_T,
+    firstLevel: true, anyMargin: true, keepSlow: true });
+  assert.ok(!old.capRef && old.cap === 145.99, "carnet d'avant (sans ventes détaillées) : ancien plafond (90e centile brut)");
+});
+
+test("items sans float : prix de référence sans prime, plafond de Skinport toujours appliqué", () => {
+  const kw = { n: "Kilowatt Case", p: "https://skinport.com/market/container?item=Kilowatt%20Case", xl: 34.2, xs: 0.14, tmed: 0.48 };
+  const kb = { q_t: 9941, known_t: 34, min_t: 7, levels_t: [[7, 33, 10], [17, 1, 600]], tradable: [], api_floor_t: null,
+    ufloor_t: 17, ufloor_age_min: 5, sales_7d: 178, sales_t_7d: 178, sale_p10_p50_p90_7d: [6, 16, 17], arr_t_7d: 19,
+    arr_t_q: [6, 6, 7, 7, 7, 7, 8, 9, 10, 12, 13], sp: 7,
+    sales_t_x: new Array(178).fill(0).map((_, i) => sale(i % 2 ? 0.16 : 0.15, 168 - 0.9 * i)) };
+  const r = A.refPrice(kw, kb, NaN, T0);
+  near(r.prem, 0, 1e-12); assert.ok(r.med >= 0.15 && r.med <= 0.16);
+  const lot = A.bestLot(kw, kb, { minEur: 0.5, minPct: 5, horizonH: 48, budget: 0, hc: 168, nowMs: T0, unknown: "ignore" });
+  near(lot.R, 0.14, 1e-9, "plafond de Skinport : 2 × 0,07 €"); assert.ok(lot.capSp && !lot.capRef);
 });
 
 console.log(n + " tests OK");
