@@ -81,27 +81,76 @@ test("plafond : un mur très au-dessus des ventes ne sert pas de prix de revente
 });
 
 test("annonce inconnue au min de l'API incluse dans le lot", () => {
-  const b = { q_t: 8, known_t: 3, tradable: L(3.5, 4.3, 9), api_floor_t: 300, sales_7d: 0, sales_t_7d: 10,
+  // aucune autre annonce inconnue (q_t = 4 : les 3 connues et celle du min de l'API) : 1 ct sous l'annonce connue à 9 €
+  const b = { q_t: 4, known_t: 3, tradable: L(3.5, 4.3, 9), api_floor_t: 300, sales_7d: 0, sales_t_7d: 10,
     sale_p10_p50_p90_7d: [820, 850, 920], arr_t_7d: 0, arr_t_q: null };
   const lot = A.bestLot(item(), b, ctx({ horizonH: 168 }));
   assert.strictEqual(lot.k, 3);
   assert.strictEqual(lot.unknownIncluded, true);
   assert.strictEqual(lot.units[0].unknown, true);
   near(lot.R, 8.99, 1e-9);
-  near(lot.coverage, 4 / 8, 1e-9, "couverture");
-  assert.strictEqual(lot.unknownCount, 4);
+  near(lot.coverage, 1, 1e-9, "couverture");
+  assert.strictEqual(lot.unknownCount, 0);
+  assert.strictEqual(lot.nextUnk, false);
 });
 
-test("toutes les annonces connues achetées, couverture incomplète : revente au plafond, mur inconnu", () => {
+test("annonce suivante inconnue : la revente doit rester la moins chère", () => {
+  // 4 autres annonces inconnues (q_t = 8) et un min bradé (3 € pour des ventes vers 8,50 €) : d'après les achats du min
+  // rejoués sur le flux, l'annonce suivante est au même prix dans 10 % des cas, sinon vers 6 % sous la médiane des ventes.
+  // À 8,99 € (1 ct sous l'annonce connue à 9 €), moins d'une chance sur 5 de rester la moins chère : revente baissée
+  // jusqu'à ce que (chance de rester la moins chère) × (chance de partir) = 1/2, donc sous l'annonce suivante médiane.
+  near(A.nextAbove(8.99, 3, 8.5, 7), 0.18, 0.01, "proba que l'annonce suivante soit au-dessus de 8,99 €");
+  near(A.nextMedian(3, 8.5, 7), 7.97, 0.01, "annonce suivante médiane : un peu sous la médiane des ventes");
+  const b = { q_t: 8, known_t: 3, tradable: L(3.5, 4.3, 9), api_floor_t: 300, sales_7d: 0, sales_t_7d: 10,
+    sale_p10_p50_p90_7d: [820, 850, 920], arr_t_7d: 0, arr_t_q: null };
+  for (const H of [168, 48]) {
+    const lot = A.bestLot(item(), b, ctx({ horizonH: H, unknown: "ignore" }));
+    assert.strictEqual(lot.k, 3);
+    assert.strictEqual(lot.unknownCount, 4);
+    assert.strictEqual(lot.nextUnk, true);
+    assert.ok(lot.lowered && lot.R < A.nextMedian(3, 8.5, 7) && lot.R > 7.5, "revente sous l'annonce suivante médiane : " + lot.R);
+    near(lot.nextPi, A.nextAbove(lot.R, 3, 8.5, 7), 1e-12);
+    assert.ok(lot.nextPi >= 0.5, "au moins une chance sur 2 de rester la moins chère");
+    near(lot.pAll, 0.5, 0.02, "délai médian : une chance sur 2 que tout parte");
+    assert.ok(lot.Tk <= H + 1e-6 && lot.Tk > lot.T1, "dans le délai");
+    near(lot.units[lot.units.length - 1].T, lot.Tk, 1e-9, "délai du dernier exemplaire (même calcul)");
+  }
+  // mode « toutes estimées » : les annonces inconnues devant nous sont déjà comptées (U), pas de 2e prise en compte
+  assert.strictEqual(A.bestLot(item(), b, ctx({ horizonH: 168, unknown: "estimate" })).nextUnk, false);
+  // annonce au min de l'API (inconnue) plus chère que le lot : toutes les inconnues sont au moins à ce prix, la revente
+  // (1 ct en dessous) reste forcément la moins chère
+  const bApi = Object.assign({}, b, { known_t: 2, tradable: L(3, 3), api_floor_t: 340, sale_p10_p50_p90_7d: [350, 380, 400], sales_t_7d: 6 });
+  const lotApi = A.bestLot(item({ xs: 3.9 }), bApi, ctx({ horizonH: 168, unknown: "ignore", anyMargin: true, minEur: 0, minPct: 0, firstLevel: true }));
+  assert.strictEqual(lotApi.wallKind, "api");
+  assert.strictEqual(lotApi.nextUnk, false);
+  near(lotApi.R, 3.39, 1e-9, "1 ct sous l'annonce au min de l'API");
+  // min au prix des ventes (8,40 € pour une médiane de 8,50 €), 30 annonces : une autre au même prix dans 28 % des cas,
+  // sinon juste au-dessus du min (+1 à +5 %) ; revendre 12 % au-dessus du min ne reste presque jamais la moins chère
+  near(A.nextMedian(8.4, 8.5, 29), 8.57, 0.01);
+  near(A.nextAbove(8.4 * 1.02, 8.4, 8.5, 29), 0.5, 0.01);
+  assert.ok(A.nextAbove(8.4 * 1.12, 8.4, 8.5, 29) < 0.2);
+  // beaucoup d'annonces au prix des ventes : égalité au min plus probable qu'improbable, annonce suivante médiane = le min
+  assert.strictEqual(A.nextMedian(8.4, 8.5, 150), 8.4);
+});
+
+test("toutes les annonces connues achetées, couverture incomplète : l'annonce suivante, inconnue, est sans doute sous la médiane", () => {
   const b = { q_t: 10, known_t: 2, tradable: L(3, 3.1), api_floor_t: null, sales_7d: 0, sales_t_7d: 6,
     sale_p10_p50_p90_7d: [350, 380, 400], arr_t_7d: 0, arr_t_q: null };
-  const lot = A.bestLot(item({ xs: 3.9 }), b, ctx());
+  // min à 3 € pour des ventes vers 3,80 € et 9 autres annonces : la suivante est sans doute vers 3,56 € ; au plafond
+  // (4 €), moins d'une chance sur 5 de rester la moins chère. Sous 3,56 €, la marge minimale (0,50 €) ne tient pas : pas de lot
+  near(A.nextMedian(3, 3.8, 9), 3.56, 0.01);
+  assert.ok(A.nextAbove(4.0, 3, 3.8, 9) < 0.2);
+  assert.strictEqual(A.bestLot(item({ xs: 3.9 }), b, ctx({ unknown: "ignore" })), null);
+  const lot = A.bestLot(item({ xs: 3.9 }), b, ctx({ unknown: "ignore", anyMargin: true, minEur: 0, minPct: 0 }));
   assert.strictEqual(lot.k, 2);
-  near(lot.R, 4.0, 1e-9);
   assert.strictEqual(lot.wallKind, "inconnue");
-  // prix de l'annonce suivante inconnu : écart habituel pour 10 annonces (4,3 %), pas « personne au-dessus »
+  assert.strictEqual(lot.nextUnk, true);
+  assert.strictEqual(lot.gapU, null, "écart habituel non affiché : l'annonce suivante est modélisée à part");
+  assert.ok(lot.lowered && lot.R < A.nextMedian(3, 3.8, 9), "revente sous l'annonce suivante médiane : " + lot.R);
+  // prix de l'annonce suivante inconnu : délai (si elle reste la moins chère) avec l'écart habituel pour 10 annonces
   near(A.gapUnknownOf(10), 0.026, 1e-12); near(A.gapUnknownOf(2), 0.114, 1e-12); near(A.gapUnknownOf(5000), 0.038, 1e-12);
-  near(lot.Tk, A.delaiLot(item({ xs: 3.9 }), b, 4.0, null, 2, 0, dctx()).Tk, 1e-9);
+  const d = A.delaiLot(item({ xs: 3.9 }), b, lot.R, null, 2, 0, dctx());
+  near(lot.pAll, A.nextAbove(lot.R, 3, 3.8, 9) * d.pWithin(48), 1e-9, "chance de rester la moins chère × chance de partir");
   const alone = A.bestLot(item({ xs: 3.9 }), Object.assign({}, b, { q_t: 2 }), ctx());
   assert.strictEqual(alone.wallKind, "aucune");
   assert.ok(alone.Tk < lot.Tk, "aucune autre annonce : part plus vite qu'avec des annonces de prix inconnu au-dessus");
@@ -115,8 +164,11 @@ test("annonces inconnues estimées d'après l'API : elles passent devant (cas AW
   // ~109 × ln(R/6,03)/ln(8,14/6,03) annonces inconnues devant : des dizaines de jours de ventes
   near(A.unknownBelow(7.36, b, it, [{ p: 6.03 }, { p: 7.37 }]), 218 * 0.5 * Math.log(7.36 / 6.03) / Math.log(8.14 / 6.03) - 1, 1e-9);
   assert.strictEqual(A.bestLot(it, b, ctx({ hc: 30 })), null, "prudent : pas de lot");
-  const opt = A.bestLot(it, b, ctx({ hc: 30, unknown: "ignore" }));
-  assert.ok(opt && opt.k === 1 && opt.U === 0, "annonces inconnues ignorées : lot optimiste");
+  // même en les ignorant : on achète le min de l'API et 216 annonces restent inconnues ; avec autant d'annonces, une autre
+  // est au même prix que le min 63 fois sur 100, sinon presque toujours à moins de 11 % au-dessus : à 7,36 € (+22 %),
+  // aucune chance de rester la moins chère, pas de lot non plus
+  assert.strictEqual(A.nextAbove(7.36, 6.03, NaN, 217), 0);
+  assert.strictEqual(A.bestLot(it, b, ctx({ hc: 30, unknown: "ignore" })), null, "annonces inconnues ignorées : pas de lot non plus");
 });
 
 test("revente baissée pour que le lot parte dans le délai", () => {
@@ -621,7 +673,8 @@ const KS = [[1797212697790, 11995, 0.3797], [1797224293118, 12965, 0.2976], [179
   [1797373212610, 10500, 0.3637]].sort((x, y) => x[0] - y[0]);
 const ksItem = () => ({ n: "★ Driver Gloves | King Snake (Field-Tested)", p: "https://skinport.com/market/gloves/driver-gloves?item=King-Snake",
   fr: [0.06, 0.8], xl: 2.5, xs: 130, ask: 120, min: 120, xf: 125 });
-const ksBook = (o) => Object.assign({ q_t: 30, known_t: 3, tradable: [[11000, 60, 0.2938], [11200, 60, 0.36], [14700, 60, 0.21]],
+// (toutes les annonces connues : q_t = 3 ; les annonces inconnues ont leurs propres tests)
+const ksBook = (o) => Object.assign({ q_t: 3, known_t: 3, tradable: [[11000, 60, 0.2938], [11200, 60, 0.36], [14700, 60, 0.21]],
   levels_t: [[11000, 1, 60], [11200, 1, 60], [14700, 1, 60]], api_floor_t: null, sales_7d: 30, sales_t_7d: KS.length,
   sale_p10_p50_p90_7d: [10500, 12965, 14599], arr_t_7d: 0, arr_t_q: null,
   sales_t_x: KS.map(x => [x[1], Math.floor(x[0] / 60000), Math.floor(x[2] * 1e4), 0]) }, o);

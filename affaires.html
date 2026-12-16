@@ -234,9 +234,9 @@
       <div class="seg" id="horizon"><button type="button" data-h="24">24 h</button><button type="button" data-h="48">48 h</button><button type="button" data-h="168">7 jours</button></div></div>
     <div class="f only-offres"><label for="minLam">Ventes par jour (minimum)</label>
       <div class="row"><input type="number" id="minLam" min="0" step="0.5" inputmode="decimal" placeholder="0"></div></div>
-    <div class="f only-offres wide" title="Annonces tradables que le flux n'a pas vues (mises en vente avant le début de l'enregistrement et jamais modifiées) : ignorées (plus d'offres, à vérifier sur Skinport) ou estimées d'après l'API (prudent : elles passent avant les nôtres à la revente).">
+    <div class="f only-offres wide" title="Annonces tradables que le flux n'a pas vues (mises en vente avant le début de l'enregistrement et jamais modifiées). Par défaut, seule l'annonce suivante est estimée quand elle n'a pas été vue, d'après les achats de l'annonce la moins chère rejoués sur le flux : la revente doit rester la moins chère. « Toutes estimées » : on suppose en plus qu'une partie d'entre elles, réparties entre le min et la médiane des annonces de l'API, est moins chère que notre revente (très prudent).">
       <label for="unkSel">Annonces pas vues dans le flux</label>
-      <select id="unkSel"><option value="ignore">ignorées (plus d'offres)</option><option value="estimate">estimées (prudent)</option></select></div>
+      <select id="unkSel"><option value="ignore">annonce suivante estimée</option><option value="estimate">toutes estimées (très prudent)</option></select></div>
     <!-- Trade-protect -->
     <div class="f only-tp" title="Marge de sécurité = z × volatilité × √(jours restants + 2). 0 = aucune marge, 1 = défaut (~16 % de cas défavorables), 2 = très prudent.">
       <label for="z">Prudence (z)</label><div class="row"><input type="number" id="z" min="0" max="3" step="0.25" inputmode="decimal"></div></div>
@@ -275,7 +275,8 @@
     <b>1 centime sous l'annonce suivante</b>, sans dépasser le haut des ventes récentes (ramenées au float du lot, voir
     <b>prix de référence</b>) ni, pour les items sans float (caisses, stickers, agents…), le plafond de Skinport (2 × le
     prix suggéré, 3 × à partir de 1,50 € de prix suggéré),
-    baissé si besoin pour que tout parte dans le délai choisi. Les annonces viennent du carnet du VM (flux live Skinport
+    baissé si besoin pour que tout parte dans le délai choisi (et pour rester la moins chère quand l'annonce suivante n'a pas
+    été vue, voir plus bas). Les annonces viennent du carnet du VM (flux live Skinport
     enregistré par le téléphone) ; la moins chère est toujours connue en prix grâce à l'API (« min API, pas vue » : on ne
     connaît ni son heure exacte ni son usure).</p>
     <p><b>Gain</b> = revente nette (commission Skinport de 8 %, 6 % à partir de 1 000 €) − prix d'achat, pour toute l'offre.
@@ -301,9 +302,15 @@
     inconnu (annonce pas vue dans le flux) : prix d'un mauvais float. Vérifié sur les ventes du 07 au 15/12 : erreur
     médiane 3,3 % pour les items à float (4,0 % avec la médiane simple d'avant), 6 % pour les meilleurs floats au-dessus de
     10 € (11 %), 1,7 % pour les items sans float (3,0 %).</p>
-    <p><b>Annonces pas vues dans le flux</b> : celles mises en vente avant le début de l'enregistrement et jamais modifiées.
-    « Ignorées » (défaut) : plus d'offres, mais regarde la page Skinport avant d'acheter (bouton <b>Skinport</b> : annonces
-    triées par prix). « Estimées » : on suppose qu'une partie d'entre elles est moins chère que notre revente (prudent).</p>
+    <p><b>Annonces pas vues dans le flux</b> : celles mises en vente avant le début de l'enregistrement et jamais modifiées
+    (souvent la plupart). Par défaut, quand l'annonce suivante n'a pas été vue, son prix est estimé d'après 1 754 achats de
+    l'annonce la moins chère rejoués sur le flux (07–15/12, photos de l'API toutes les 5 min) : juste après l'achat, une
+    autre annonce est au même prix dans 17 à 63 % des cas (plus il y a d'annonces, plus c'est fréquent), sinon l'annonce
+    suivante est à quelques % du min quand le min est au prix des ventes, et un peu sous la médiane des ventes quand il est
+    bradé. La revente ne compte que si elle reste la moins chère (sinon : invendue dans le délai, prudent) ; vérifié du 12 au
+    15/12 : 18 / 39 / 59 / 79 % de chances prévues de rester la moins chère, 19 / 40 / 56 / 74 % observées. Regarde quand
+    même la page Skinport avant d'acheter (bouton <b>Skinport</b> : annonces triées par prix). « Toutes estimées » : on
+    suppose en plus qu'une partie d'entre elles est moins chère que notre revente (très prudent).</p>
     <p><b>Prix changé</b> : l'annonce au min API n'est pas nouvelle, son vendeur a changé son prix (le nombre d'annonces
     n'a pas bougé sur la photo de l'API, toutes les 5 min) ; le flux ne signale pas ces changements. <b>Prix remonté</b> ou
     changé plusieurs fois : le prix a pu changer encore depuis la dernière photo, l'offre est exclue de la sélection. Pour une
@@ -832,6 +839,7 @@
   }
 
   function wallTxt(lot) {
+    if (lot.nextUnk) return "reste la moins chère : " + Math.round(lot.nextPi * 100) + " %";
     return lot.lowered ? "baissée pour partir en " + hz(S.horizon) : lot.capped ? (lot.capSp ? "plafond Skinport"
       : lot.capRef && lot.w0 !== null ? "plafond : haut des ventes à ce float" : "plafond : haut des ventes")
       : lot.wallKind === "connue" ? "1 ct sous " + eur(lot.wall) : lot.wallKind === "api" ? "1 ct sous le min API"
@@ -869,6 +877,10 @@
     const wallOld = lot.wallLv && lot.wallLv.old;
     stats.appendChild(stat("Revendre", eur(lot.R) + (wallOld ? " ⚠" : ""), "net " + eur(lot.netR) + " · " + wallTxt(lot), "",
       "Prix de revente de chaque exemplaire ; net = après la commission Skinport."
+        + (lot.nextUnk ? " Il reste " + lot.unkLeft + " annonce" + (lot.unkLeft > 1 ? "s" : "") + " pas vue" + (lot.unkLeft > 1 ? "s" : "")
+          + " dans le flux : la moins chère est sans doute vers " + eur(lot.nextMed) + " (estimé d'après les achats de l'annonce la moins chère "
+          + "rejoués sur le flux). Chance que la revente reste la moins chère : " + Math.round(lot.nextPi * 100)
+          + " % ; sinon elle est comptée comme invendue dans le délai." : "")
         + (wallOld ? " ⚠ L'annonce suivante (" + eur(lot.wall) + ") n'a pas été revue depuis plus de 24 h : son prix a pu baisser, la revente visée serait alors trop haute." : "")));
     const sale = lot.k > 1 ? dur(lot.T1) + " → " + dur(lot.Tk) : dur(lot.Tk);
     stats.appendChild(stat("Vente", "≈ " + sale, Math.round(lot.pAll * 100) + " % en " + hz(S.horizon), "",
@@ -919,7 +931,8 @@
 
   function offerDetail(r, vf) {
     const { b, lot } = r, now = Date.now(), d = el("div", "detail");
-    const why = lot.lowered ? "baissée sous " + (isFinite(lot.wall) ? "l'annonce suivante (" + eur(lot.wall) + ")" : "le plafond") + " pour que tout parte en " + hz(S.horizon)
+    const why = lot.lowered && lot.nextUnk ? "baissée pour rester sans doute la moins chère et que tout parte en " + hz(S.horizon)
+      : lot.lowered ? "baissée sous " + (isFinite(lot.wall) ? "l'annonce suivante (" + eur(lot.wall) + ")" : "le plafond") + " pour que tout parte en " + hz(S.horizon)
       : lot.capped ? "plafond : " + lot.capSrc : lot.wallKind === "connue" ? "1 centime sous l'annonce suivante (" + eur(lot.wall) + "), plafond " + eur(lot.cap)
       : lot.wallKind === "api" ? "1 centime sous l'annonce au min de l'API"
       : lot.wallKind === "inconnues" ? "1 centime sous le reste du marché (annonces pas vues, au moins " + eur(lot.wall) + " d'après l'API), plafond " + eur(lot.cap)
@@ -930,12 +943,17 @@
       "ventes tradables ≈ " + num(lot.D, lot.D < 10 ? 1 : 0) + "/j (" + (b.sales_t_7d || 0) + " vues dans le flux en 7 j)"
         + refTxt(lot),
       "1re vente sous 24 h : " + Math.round(lot.p24 * 100) + " % ; nouvelles annonces moins chères attendues ≈ " + num(lot.nu, 1) + "/j",
+      lot.nextUnk ? lot.unkLeft + " autre" + (lot.unkLeft > 1 ? "s" : "") + " annonce" + (lot.unkLeft > 1 ? "s" : "") + " pas vue"
+        + (lot.unkLeft > 1 ? "s" : "") + " dans le flux : la moins chère sans doute vers " + eur(lot.nextMed)
+        + " (estimé d'après les achats de l'annonce la moins chère rejoués sur le flux), " + Math.round(lot.nextPi * 100)
+        + " % de chances que la revente reste la moins chère (sinon comptée invendue)" : "",
       lot.gapU !== null ? "prix de l'annonce suivante inconnu (pas vue dans le flux) : délai calculé avec l'écart habituel pour "
         + (b.q_t || 0) + " annonces, ≈ " + num((Math.exp(lot.gapU) - 1) * 100, 1) + " % au-dessus" : "",
       lot.k > 1 ? "tout vendu sous " + hz(S.horizon) + " : " + Math.round(lot.pAll * 100) + " %" : "",
       lot.U >= 0.5 ? "≈ " + Math.round(lot.U) + " annonce(s) pas vue(s) estimée(s) moins chère(s) devant les tiennes" : "",
       "annonces tradables connues : " + lot.knownAll + " sur " + (b.q_t || "?") + (lot.coverage !== null && lot.coverage < 0.9
-        ? " (les autres, mises en vente avant l'enregistrement, peuvent être moins chères que la revente visée : regarde la page Skinport)" : ""),
+        ? " (les autres, mises en vente avant l'enregistrement, peuvent être moins chères que la revente visée : "
+          + (lot.nextUnk ? "c'est compté, mais " : "") + "regarde la page Skinport)" : ""),
       lot.wallLv && lot.wallLv.old ? "⚠ l'annonce suivante (" + eur(lot.wall) + ") n'a pas été revue depuis plus de 24 h : son prix a pu baisser" : ""
     ].filter(Boolean);
     d.appendChild(el("p", "", parts.join(" · ")));
@@ -1222,7 +1240,7 @@
       add("marge ≥", num(S.minPct || 0) + " %", "minPct");
       add("revendu en", hz(S.horizon), "horizon");
       if (S.minLam) add("ventes/j ≥", num(S.minLam), "minLam");
-      add("annonces pas vues", S.unknown === "ignore" ? "ignorées" : "estimées", "unknown");
+      add("annonces pas vues", S.unknown === "ignore" ? "suivante estimée" : "toutes estimées", "unknown");
       if (S.onlyNew) add("", "nouvelles seulement", "onlyNew");
       if (S.showAll) add("", "+ sans marge", "showAll");
     } else if (S.tab === "tp") {

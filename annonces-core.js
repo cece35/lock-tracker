@@ -562,6 +562,77 @@ function unknownBelow(x, b, it, L, uf) {
   for (const u of L) if (u.p < x - 1e-9) known += u.n || 1;
   return Math.max(0, b.q_t * F - known);
 }
+// Annonce suivante inconnue (16/12/2026, soir). Quand il reste des annonces pas vues dans le flux (souvent, celle au min
+// de l'API comprise), rien ne dit qu'elles sont plus chères que notre revente : elle ne part vite que si elle reste la
+// moins chère. Mesuré en rejouant le flux avec les photos de l'API toutes les 5 min (07–15/12, 1 754 achats de l'annonce
+// la moins chère, photo juste avant et juste après, rien d'autre entre les deux) : juste après l'achat, une autre annonce
+// est au même prix dans 17 à 63 % des cas (vendeurs en gros, prix alignés ; d'autant plus qu'il y a d'annonces), et
+// sinon l'annonce suivante est à quelques % du min quand le min est au prix des ventes, vers la médiane des ventes quand
+// il est bradé. NEXT_UNK : par décote du min (x = log(médiane des ventes 7 j / min), tranches xb) et nombre d'autres
+// annonces (tranches qb), [part d'égalités, quantiles 10 / 25 / 50 / 75 / 90 % de l'annonce suivante quand elle est plus
+// chère] ; en log par rapport au min si x < 0,03, par rapport à la médiane des ventes sinon. Appris du 07 au 11/12, testé
+// du 12 au 15/12 : 18 / 39 / 59 / 79 % prévus, 19 / 40 / 56 / 74 % observés (reventes de +5 à +30 % au-dessus du min).
+const NEXT_UNK = { xb: [-0.03, 0.03, 0.08, 0.16], qb: [10, 30, 100], qs: [0.1, 0.25, 0.5, 0.75, 0.9], cells: [
+    [[0.04, 0.017, 0.025, 0.065, 0.196, 0.336], [0.23, 0.003, 0.010, 0.038, 0.079, 0.174], [0.35, 0.003, 0.008, 0.033, 0.083, 0.154], [0.55, 0.004, 0.010, 0.025, 0.056, 0.137]],
+    [[0.17, 0.004, 0.016, 0.077, 0.216, 0.322], [0.28, 0.006, 0.013, 0.045, 0.110, 0.241], [0.48, 0.004, 0.008, 0.022, 0.076, 0.150], [0.63, 0.004, 0.009, 0.027, 0.057, 0.105]],
+    [[0.14, -0.046, -0.007, 0.014, 0.166, 0.333], [0.14, -0.046, -0.007, 0.014, 0.166, 0.333], [0.23, -0.049, -0.028, 0.000, 0.056, 0.123], [0.27, -0.040, -0.028, 0.000, 0.019, 0.047]],
+    [[0.03, -0.100, -0.064, 0.000, 0.035, 0.137], [0.03, -0.100, -0.064, 0.000, 0.035, 0.137], [0.04, -0.100, -0.073, -0.005, 0.033, 0.082], [0.21, -0.074, -0.063, -0.026, 0.004, 0.047]],
+    [[0.10, -0.266, -0.147, -0.041, 0.001, 0.165], [0.10, -0.266, -0.147, -0.041, 0.001, 0.165], [0.11, -0.226, -0.119, -0.058, 0.000, 0.165], [0.17, -0.196, -0.109, -0.039, 0.006, 0.083]]] };
+function nextCell(m, med, q) {
+  const x = med > 0 ? Math.log(med / m) : 0;          // médiane inconnue : comme un min au prix des ventes
+  let xi = 0, qi = 0;
+  while (xi < NEXT_UNK.xb.length && x >= NEXT_UNK.xb[xi]) xi++;
+  while (qi < NEXT_UNK.qb.length && q >= NEXT_UNK.qb[qi]) qi++;
+  const c = NEXT_UNK.cells[xi][qi];
+  return { tie: c[0], Q: c.slice(1), base: xi >= 2 ? med : m };
+}
+// Probabilité que l'annonce suivante (inconnue) soit plus chère que R, après le min m (médiane des ventes med, q autres
+// annonces) : pas d'égalité au min, puis répartition linéaire entre les quantiles, prolongée aux deux bouts.
+function nextAbove(R, m, med, q) {
+  if (!(R > m)) return 1;
+  const { tie, Q, base } = nextCell(m, med, q), P = NEXT_UNK.qs, z = Math.log(R / base);
+  let F;
+  if (z <= Q[0]) F = Math.max(0, P[0] - (Q[0] - z) * (P[1] - P[0]) / Math.max(Q[1] - Q[0], 1e-6));
+  else if (z >= Q[4]) F = Math.min(1, P[4] + (z - Q[4]) * (P[4] - P[3]) / Math.max(Q[4] - Q[3], 1e-6));
+  else {
+    let i = 0;
+    while (z > Q[i + 1]) i++;
+    F = P[i] + (P[i + 1] - P[i]) * (z - Q[i]) / Math.max(Q[i + 1] - Q[i], 1e-9);
+  }
+  return (1 - tie) * (1 - F);
+}
+// Prix médian estimé de l'annonce suivante (le min lui-même si une égalité est plus probable qu'improbable).
+function nextMedian(m, med, q) {
+  const { tie, Q, base } = nextCell(m, med, q), P = NEXT_UNK.qs;
+  if (tie >= 0.5) return m;
+  const f = (0.5 - tie) / (1 - tie);                   // médiane des annonces suivantes plus chères que le min
+  let z;
+  if (f <= P[0]) z = Q[0];
+  else { let i = 0; while (i < 3 && f > P[i + 1]) i++; z = Q[i] + (Q[i + 1] - Q[i]) * (f - P[i]) / (P[i + 1] - P[i]); }
+  return Math.max(m, base * Math.exp(z));
+}
+// Délai d'un lot qui ne part que s'il reste le moins cher (proba pi) : sinon, on le compte comme invendu (prudent).
+function mixHead(d, pi) {
+  const k = d.k, cache = new Map();
+  const tFor = j => {
+    j = j ?? k;
+    if (cache.has(j)) return cache.get(j);
+    let t = Infinity;
+    const lo0 = d.tFor(j);
+    if (pi > 0.5 && isFinite(lo0)) {
+      let lo = lo0, hi = Math.max(1, 2 * lo0);
+      while (pi * d.pWithin(hi, j) < 0.5 && hi < 24 * 365) hi *= 2;
+      if (pi * d.pWithin(hi, j) >= 0.5) {
+        for (let i = 0; i < 40 && hi - lo > 0.01; i++) { const mid = (lo + hi) / 2; if (pi * d.pWithin(mid, j) >= 0.5) hi = mid; else lo = mid; }
+        t = hi;
+      }
+    }
+    cache.set(j, t);
+    return t;
+  };
+  return { x: d.x, k, ahead: d.ahead, g: d.g, pi, base: d, tFor, get Tk() { return tFor(k); }, get T1() { return tFor(1); },
+    pWithin: (H, j) => pi * d.pWithin(H, j) };
+}
 // Plus petit prix de revente brut qui laisse la marge minimale sur une annonce achetée au prix p.
 function minResale(p, ctx) {
   let R = Math.ceil(Math.max(p + ctx.minEur, p * (1 + ctx.minPct / 100)) / (1 - 0.08) * 100 - 1e-6) / 100;
@@ -596,6 +667,13 @@ function bestLot(it, b, ctx) {
   const complete = b.q_t > 0 && knownAll >= b.q_t;            // toutes les annonces tradables sont connues
   const estimate = ctx.unknown !== "ignore" && !complete;
   const uf = complete ? null : ufloorOf(b);
+  // Annonce suivante inconnue (voir NEXT_UNK) : il reste des annonces inconnues et rien ne dit qu'elles sont plus chères
+  // que notre revente (pas de plancher des inconnues au-dessus de ce qu'on achète). La revente ne part que si elle reste
+  // la moins chère : on compte la chance que l'annonce suivante (après la moins chère du marché, L[0]) soit au-dessus.
+  // Lot de plusieurs annonces : la 2e moins chère du marché peut être l'une des nôtres, la vraie suivante est alors plus
+  // chère (prudent). Mode « estimate » : pas ici, les annonces inconnues devant nous y sont déjà comptées (U).
+  const unkLeft = complete ? 0 : Math.max(0, (b.q_t || 0) - knownAll);
+  const qs7 = b.sale_p10_p50_p90_7d, rawMed = (b.sales_t_7d || 0) >= 3 && qs7 && qs7[1] > 0 ? qs7[1] / 100 : NaN;
   const unit = { minEur: 0.01, minPct: ctx.minPct || 0 };     // marge de chaque annonce ; ctx.minEur = gain du lot
   const H = ctx.horizonH + 1e-9;
   const dctx = { hc: ctx.hc, nowMs: ctx.nowMs, dclock: ctx.dclock || delaiClock(ctx.nowMs || Date.now()), pre: null };
@@ -637,25 +715,36 @@ function bestLot(it, b, ctx) {
     const wallLv = wallKind === "connue" ? L[j + 1] : null;     // niveau du mur (prix pas revus : wallLv.old)
     const Rmax = floorCents(Math.min(wall - 0.01, cap.c)), Rmin = ctx.anyMargin ? 0.01 : minResale(lv.p, unit);
     if (Rmin > Rmax + 1e-9) continue;
+    // pas d'annonce suivante inconnue à craindre si les inconnues sont toutes au-dessus du lot : plancher relevé sur les
+    // photos (uf), ou annonce au min de l'API (le moins cher de tout le marché) pas achetée
+    const floorAbove = (uf !== null && uf > lv.p + 1e-9) || L.some(l => l.unknown && l.p > lv.p + 1e-9);
+    const nxt = !estimate && unkLeft >= 1 && !floorAbove ? { m: L[0].p, med: rawMed, q: Math.max(1, (b.q_t || 0) - 1) } : null;
     const at = R => {
       const U = estimate ? unknownBelow(R, b, it, L, uf) : 0;
-      const d = delaiLot(it, b, R, wallKind === "inconnue" ? null : wall, k, U, dctx);
-      return { R, U, d, T: d.Tk };
+      let wd = wallKind === "inconnue" ? null : wall;
+      // annonce suivante inconnue : délai calculé avec l'écart habituel, sauf si l'annonce connue au-dessus est plus proche
+      if (nxt && !(isFinite(wall) && Math.log(Math.max(wall, R) / R) < dctx.pre.gapUnknown)) wd = null;
+      let d = delaiLot(it, b, R, wd, k, U, dctx);
+      if (nxt) d = mixHead(d, nextAbove(R, nxt.m, nxt.med, nxt.q));
+      return { R, U, d, get T() { return d.Tk; } };
     };
+    // vendu dans le délai (délai médian ≤ H) ; lot mélangé (annonce suivante inconnue) : sans chercher le délai exact
+    const fits = s => s.d.pi !== undefined ? s.d.pi * s.d.base.pWithin(H, s.d.k) >= 0.5 : s.T <= H;
     let s = at(Rmax), lowered = false;
-    if (!(s.T <= H) && !(at(Rmin).T <= H)) {
+    if (!fits(s) && !fits(at(Rmin))) {
       if (!ctx.keepSlow) continue;
       // page des prix : aucun prix ne vend dans le délai, on garde le prix visé le plus haut (délai affiché)
-    } else if (!(s.T <= H)) {
+    } else if (!fits(s)) {
       let lo = Math.round(Rmin * 100), hi = Math.round(Rmax * 100);   // centimes : lo tient le délai, hi non
-      while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (at(mid / 100).T <= H) lo = mid; else hi = mid; }
+      while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (fits(at(mid / 100))) lo = mid; else hi = mid; }
       s = at(lo / 100); lowered = true;
     }
     const netR = net(s.R), gain = k * netR - cost;
     if (!best || gain > best.gain + 1e-9) {
       best = { k, j, R: s.R, netR, cost, gain, U: s.U, d: s.d, Tk: s.T, T1: s.d.T1, pAll: s.d.pWithin(ctx.horizonH),
         p24: s.d.pWithin(24, 1), D: s.d.x.D, nu: s.d.x.nu, med: s.d.x.med, relMed: s.d.x.med ? s.R / s.d.x.med - 1 : null,
-        wall, wallKind, wallLv, lowered, gapU: wallKind === "inconnue" ? dctx.pre.gapUnknown : null,
+        wall, wallKind, wallLv, lowered, gapU: wallKind === "inconnue" && !nxt ? dctx.pre.gapUnknown : null,
+        nextUnk: !!nxt, nextPi: nxt ? s.d.pi : null, nextMed: nxt ? nextMedian(nxt.m, nxt.med, nxt.q) : null, unkLeft,
         capped: !lowered && cap.c <= wall - 0.01 + 1e-9, capSrc: cap.src, cap: cap.c, capSp: cap.sp || null, capRef: !!cap.ref, lam, m,
         ref: fu.ref, u0: F && !uUnknown ? uMax : null, w0: F && !uUnknown ? wWorst : null, uUnknown: F && uUnknown };
     }
@@ -910,7 +999,7 @@ const API = {
   taxRate, net, floorCents, FS, TP, PRIOR_H, SIGMA_DEFAULT, SIGMA_MIN, STALE_MS, STALE_TITLE, catOf, itemType, famOf,
   accept, lambdaOf, medianOf, capOf, rhoOf, fracBelow, nuOf, buildClock, hoursFor, salesWithin, probAtLeast,
   levelsOf, UFLOOR_MAX_AGE_MIN, ufloorOf, unknownBelow, minResale, bestLot, sigmaOf, DELAI, hasFloat, delaiItem, delaiVars,
-  delaiRates, lamOfAct, actOfLam, delaiClock, lotChain, lotProb, lotLamFor, delaiLot, U_MAX, SP_CAP_SWITCH, spCapOf, gapUnknownOf,
+  delaiRates, lamOfAct, actOfLam, delaiClock, lotChain, lotProb, lotLamFor, delaiLot, U_MAX, SP_CAP_SWITCH, spCapOf, gapUnknownOf, NEXT_UNK, nextAbove, nextMedian, mixHead,
   WEAR_RANGE, uOf, FPREM, floatGroup, floatPrem, medianArr, wQuantile, REF, refPrice, capFor,
   tpFactor, tpNowPrice, tpOffers, feedProblem, PATTERN_FAMILIES, patternFamily, isPatternItem, PAT_FAMILY_LABEL,
   fmtPatX, durTxt, fmtWhen, listedInfo, lotOld, lotListedInfo, patLocked, patLockOk, patStatusOf, nbsp, verifRequest,
