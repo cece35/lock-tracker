@@ -272,14 +272,22 @@
   <details class="help" id="help">
     <summary>Comment lire cette page</summary>
     <p><b>Une offre</b> = acheter les annonces les moins chères d'un skin (toutes celles d'un même prix) et les revendre
-    <b>1 centime sous l'annonce suivante</b>, sans dépasser le haut des ventes récentes, baissé si besoin pour que tout parte
-    dans le délai choisi. Les annonces viennent du carnet du VM (flux live Skinport enregistré par le téléphone) ; la moins
-    chère est toujours connue en prix grâce à l'API (« min API, pas vue » : on ne connaît ni son heure exacte ni son usure).</p>
+    <b>1 centime sous l'annonce suivante</b>, sans dépasser le haut des ventes récentes ni, pour les items sans float
+    (caisses, stickers, agents…), le plafond de Skinport (2 × le prix suggéré, 3 × à partir de 1,50 € de prix suggéré),
+    baissé si besoin pour que tout parte dans le délai choisi. Les annonces viennent du carnet du VM (flux live Skinport
+    enregistré par le téléphone) ; la moins chère est toujours connue en prix grâce à l'API (« min API, pas vue » : on ne
+    connaît ni son heure exacte ni son usure).</p>
     <p><b>Gain</b> = revente nette (commission Skinport de 8 %, 6 % à partir de 1 000 €) − prix d'achat, pour toute l'offre.
     <b>€/jour</b> = gain ÷ temps pour tout revendre (au moins 6 h) : ce que l'offre rapporte par jour d'argent immobilisé.
     Tri par défaut : les skins chers qui se vendent vite remontent autant que les petites affaires.</p>
-    <p><b>Vente</b> = délai estimé pour le 1er et le dernier exemplaire (activité selon l'heure : calme la nuit, pic le soir),
-    et probabilité que tout parte dans le délai. <b>Sélection</b> : les offres qui rapportent le plus par euro et par jour,
+    <p><b>Vente</b> = délai médian (1 chance sur 2) pour le 1er et le dernier exemplaire, et probabilité que tout parte dans
+    le délai. Calcul appris sur le flux depuis le 26/11 (15 829 annonces mises en vente moins cher que toutes les autres,
+    comme une revente, et ce qu'elles sont devenues) : ventes tradables par jour de l'item, prix par rapport à la médiane
+    des ventes, écart avec l'annonce suivante, nouvelles annonces moins chères attendues, catégorie, heure (calme la nuit,
+    pic le soir) ; un acheteur prend souvent plusieurs exemplaires d'un lot (sans float : en moyenne ~60 % de ce qui
+    reste, tout le lot près d'une fois sur deux). Vérifié sur des annonces que le calcul n'avait pas vues (07 au 15/12) : à
+    6 h / 24 h / 48 h, 18 / 34 / 43 % vendues, 17 / 32 / 40 % prévues (l'ancien calcul : 7 / 19 / 29 %). Le marché varie
+    d'un jour à l'autre (±10 points à 48 h). <b>Sélection</b> : les offres qui rapportent le plus par euro et par jour,
     jusqu'au budget.</p>
     <p><b>Annonces pas vues dans le flux</b> : celles mises en vente avant le début de l'enregistrement et jamais modifiées.
     « Ignorées » (défaut) : plus d'offres, mais regarde la page Skinport avant d'acheter (bouton <b>Skinport</b> : annonces
@@ -812,7 +820,7 @@
   }
 
   function wallTxt(lot) {
-    return lot.lowered ? "baissée pour partir en " + hz(S.horizon) : lot.capped ? "plafond : haut des ventes"
+    return lot.lowered ? "baissée pour partir en " + hz(S.horizon) : lot.capped ? (lot.capSp ? "plafond Skinport" : "plafond : haut des ventes")
       : lot.wallKind === "connue" ? "1 ct sous " + eur(lot.wall) : lot.wallKind === "api" ? "1 ct sous le min API"
       : lot.wallKind === "inconnues" ? "1 ct sous le reste du marché" : "aucune annonce au-dessus";
   }
@@ -851,7 +859,7 @@
         + (wallOld ? " ⚠ L'annonce suivante (" + eur(lot.wall) + ") n'a pas été revue depuis plus de 24 h : son prix a pu baisser, la revente visée serait alors trop haute." : "")));
     const sale = lot.k > 1 ? dur(lot.T1) + " → " + dur(lot.Tk) : dur(lot.Tk);
     stats.appendChild(stat("Vente", "≈ " + sale, Math.round(lot.pAll * 100) + " % en " + hz(S.horizon), "",
-      "Délai estimé pour " + (lot.k > 1 ? "le 1er et le dernier exemplaire" : "vendre") + ", et probabilité que tout parte dans le délai choisi"));
+      "Délai médian (1 chance sur 2) pour " + (lot.k > 1 ? "le 1er et le dernier exemplaire" : "vendre") + ", et probabilité que tout parte dans le délai choisi"));
     card.appendChild(stats);
     const extra = el("div", "c-extra");
     if (hasWear(it.n)) {
@@ -890,9 +898,12 @@
     const parts = [
       "Revente visée " + eur(lot.R) + " : " + why,
       "coût " + eur(lot.cost) + " → revente nette " + eur(lot.netR * lot.k) + " = " + signed(lot.gain),
-      "rythme ≈ " + num(lot.lam, 2) + " ventes/j (" + (b.sales_7d || 0) + " vues dans le flux en 7 j), prix typique " + eur(lot.m),
-      lot.emp ? "exemplaires identiques : ≈ " + num(lot.rho, 1) + " revendus/j à ce prix (moitié des ventes tradables vues au-dessus)"
-        : "à ce prix, l'annonce en tête part ≈ " + num(lot.rho, 2) + " fois/j ; nouvelles annonces moins chères attendues ≈ " + num(lot.nu, 2) + "/j",
+      "ventes tradables ≈ " + num(lot.D, lot.D < 10 ? 1 : 0) + "/j (" + (b.sales_t_7d || 0) + " vues dans le flux en 7 j)"
+        + (lot.relMed !== null ? ", revente à " + pct(lot.relMed) + " de leur médiane (" + eur(lot.med) + ")" : ", trop peu de ventes pour une médiane"),
+      "1re vente sous 24 h : " + Math.round(lot.p24 * 100) + " % ; nouvelles annonces moins chères attendues ≈ " + num(lot.nu, 1) + "/j",
+      lot.gapU !== null ? "prix de l'annonce suivante inconnu (pas vue dans le flux) : délai calculé avec l'écart habituel pour "
+        + (b.q_t || 0) + " annonces, ≈ " + num((Math.exp(lot.gapU) - 1) * 100, 1) + " % au-dessus" : "",
+      lot.k > 1 ? "tout vendu sous " + hz(S.horizon) + " : " + Math.round(lot.pAll * 100) + " %" : "",
       lot.U >= 0.5 ? "≈ " + Math.round(lot.U) + " annonce(s) pas vue(s) estimée(s) moins chère(s) devant les tiennes" : "",
       "annonces tradables connues : " + lot.knownAll + " sur " + (b.q_t || "?") + (lot.coverage !== null && lot.coverage < 0.9
         ? " (les autres, mises en vente avant l'enregistrement, peuvent être moins chères que la revente visée : regarde la page Skinport)" : ""),
