@@ -321,7 +321,9 @@
     toujours plus bas). <b>Vérifier</b> : demande au VM si les annonces ont été vendues depuis le carnet affiché.</p>
     <p><b>Trade-protect</b> : offres achetables tout de suite, livrées à la fin de leur protection ; gain affiché après une
     marge de sécurité (z × volatilité × √(jours + 2)). <b>Patterns rares</b> : exemplaires dont le # (template, % de bleu,
-    % de fade) se vend cher, mis en vente au prix d'un exemplaire ordinaire.</p>
+    % de fade) se vend cher, mis en vente au prix d'un exemplaire ordinaire. Fade : revente = prix normal × prime mesurée
+    sur les ventes du flux pour ce % de fade (par exemple ×1,30 pour une M4A1-S à 98–99 %), comptée aux 3/4 quand l'arme a
+    peu de ventes à ce niveau ; la revente au prix du fade est lente (31 % sous 3 jours, 46 % sous 7 jours).</p>
   </details>
   <footer>Carnet rechargé toutes les 3 min (prix : toutes les 10 min). Ancienne page :
     <a href="skingap.html">tableau complet des prix</a>.</footer>
@@ -1066,14 +1068,24 @@
     const seedOk = c.fam !== "charm" && c.seed !== null && c.seed !== undefined;
     stats.appendChild(stat("Pattern", fmtPatX(c.fam, c.x), seedOk ? "seed " + c.seed : "", "", "Template du charm, % de bleu (Heat Treated, Case Hardened) ou % de fade"));
     stats.appendChild(stat("Prix", eur(c.p), "ordinaire ≈ " + eur(c.base)));
-    stats.appendChild(stat("Revente", "≥ " + eur(c.V), "net " + eur(net(c.V)) + " · " + c.n_comps + " vente(s) comparable(s)", "",
-      "Plus basse des ventes comparables vues dans le flux (30 j), ramenée au prix suggéré actuel"));
+    const fadeCurve = c.fam === "fade" && c.m;     // patterns.py depuis le 19/12 : prix normal × prime du % de fade
+    if (fadeCurve) {
+      const mu = c.mu || c.m;
+      stats.appendChild(stat("Revente", "≈ " + eur(c.V), "net " + eur(net(c.V)) + " · prime ×" + num(mu, 3) + " · " + c.n_comps + " ventes", "",
+        "Prix normal × prime mesurée sur les ventes du flux (30 j) pour ce % de fade" +
+        (mu !== c.m ? " ; ×" + num(c.m, 2) + " surtout appris sur les autres armes, compté aux 3/4 faute de ventes de cette arme à ce niveau" : "")));
+    } else {
+      stats.appendChild(stat("Revente", "≥ " + eur(c.V), "net " + eur(net(c.V)) + " · " + c.n_comps + " vente(s) comparable(s)", "",
+        "Plus basse des ventes comparables vues dans le flux (30 j), ramenée au prix suggéré actuel"));
+    }
     card.appendChild(stats);
     const extra = el("div", "c-extra");
     extra.appendChild(beRow(c.p, c.V, false));
     card.appendChild(extra);
     const w = el("div", "warns");
-    w.appendChild(el("div", "c-meta", "Vue dans le flux " + fmtWhen(c.t, now) + " · revente sans doute lente : peu d'acheteurs cherchent un pattern précis"));
+    w.appendChild(el("div", "c-meta", "Vue dans le flux " + fmtWhen(c.t, now) + (fadeCurve
+      ? " · revente au prix du fade lente : 31 % sous 3 j, 46 % sous 7 j" + (patLocked(c, now) ? ", après la protection" : "")
+      : " · revente sans doute lente : peu d'acheteurs cherchent un pattern précis")));
     if (st.key === "listed" && now - c.t > STALE_MS) { const x = el("div", "warn", "⚠ prix peut-être baissé (vu il y a plus de 24 h)"); x.title = STALE_TITLE; w.appendChild(x); }
     card.appendChild(w);
     const acts = actions(it, vf, "pat|" + r.key);
@@ -1092,13 +1104,13 @@
         c.nst ? c.nst + " sticker(s) appliqué(s)" : "", c.nch ? "charm appliqué" : "",
         c.alerted ? "alerte ntfy envoyée à " + hhmm(c.alerted) : "pas d'alerte"].filter(Boolean).join(" · ")));
       const tw = el("div", "tw"), tb = el("table"), th = el("tr");
-      for (const h of ["Ventes comparables", "Prix", "Usure", "Date"]) th.appendChild(el("th", "", h));
+      for (const h of [fadeCurve ? "Ventes au fade le plus proche (même arme)" : "Ventes comparables", "Prix", "Usure", "Date"]) th.appendChild(el("th", "", h));
       tb.appendChild(th);
       for (const h of c.comps) {
         const tr = el("tr");
         tr.appendChild(el("td", "", fmtPatX(c.fam, h[0])));
         tr.appendChild(el("td", "", eur(h[1])));
-        tr.appendChild(el("td", "", (h[2] || "—") + (h[4] ? "" : " (compte pour moitié)")));
+        tr.appendChild(el("td", "", (h[2] || "—") + (h[4] || fadeCurve ? "" : " (compte pour moitié)")));
         tr.appendChild(el("td", "", fmtWhen(h[3], now)));
         tb.appendChild(tr);
       }
