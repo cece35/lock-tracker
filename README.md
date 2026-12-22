@@ -931,7 +931,7 @@ Depuis le 01/12/2026, elle remplace la page des prix et la page « annonces » d
 
 Une **offre** est un achat concret : les annonces les moins chères d'un skin, vues dans le flux ou au min de l'API. Elle a un prix de revente visé, calculé comme sur la page annonces (`bestLot` d'`annonces-core.js`), un gain net, un délai de vente et un **€/jour** : le gain divisé par le temps pour tout revendre, avec un minimum de 6 h. Le tri par défaut se fait sur ce €/jour. Il fait remonter aussi les skins chers qui se vendent vite, et pas seulement les petites affaires.
 
-Le bloc **Sélection** choisit les offres pour le budget, 500 € par défaut et réglable dans les filtres. Il les prend dans l'ordre du gain par euro et par jour, tant qu'elles tiennent dans le budget. En sont exclues :
+Le bloc **Sélection** choisit les offres pour le budget : ton solde, ou le montant saisi dans les filtres, moins les achats payés depuis. Ce montant est enregistré sur le serveur (`/api/solde`, champs `budget` et `budgetT`) : il est le même sur tous les appareils. Il les prend dans l'ordre du gain par euro et par jour, tant qu'elles tiennent dans le budget. En sont exclues :
 - les offres sans marge ;
 - les offres « trop belles » : achat sous la moitié du prix typique, ou plus de 60 % de marge. Ce sont souvent des annonces pas achetables.
 

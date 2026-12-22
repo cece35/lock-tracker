@@ -224,7 +224,7 @@
 
   <div class="filters hidden" id="filters">
     <!-- Offres -->
-    <div class="f only-offres"><label for="budget">Budget (vide = ton solde Revolut)</label>
+    <div class="f only-offres"><label for="budget">Budget commun (vide = ton solde Revolut)</label>
       <div class="row"><input type="number" id="budget" min="0" step="10" inputmode="decimal" placeholder="ton solde"><span>€</span></div></div>
     <div class="f not-pat"><label for="minEur">Gain minimum par offre</label>
       <div class="row"><input type="number" id="minEur" min="0" step="0.1" inputmode="decimal"><span>€</span></div></div>
@@ -291,7 +291,8 @@
     n'avait pas vues (07 au 15/12) : à 6 h / 24 h / 48 h, 18 / 34 / 43 % vendues, 17 / 32 / 40 % prévues (le calcul d'avant
     le 16/12 : 7 / 19 / 29 %) ; au-dessus de 20 €, meilleurs floats de l'usure 40 % vendus à 48 h pour 37 % prévus (30 %
     sans tenir compte du float), pires floats 33 % pour 35 %. Le marché varie d'un jour à l'autre (±10 points à 48 h).
-    <b>Sélection</b> : les offres qui rapportent le plus par euro et par jour, jusqu'au budget.</p>
+    <b>Sélection</b> : les offres qui rapportent le plus par euro et par jour, jusqu'au budget. <b>Budget</b> : ton solde, ou le
+    montant saisi dans les filtres moins les achats payés depuis ; c'est le même sur tous tes appareils et outils.</p>
     <p><b>Prix de référence</b> = prix habituel de l'item pour le float du lot (celui de son pire exemplaire), d'après ses
     ventes tradables des 7 derniers jours vues dans le flux : sans les ventes à part (stickers, charms, name tag, Factory New
     sous 0,01, vendus jusqu'à 11 fois le prix habituel) ni les ventes hors normes (plus de ×1,35 ou moins de ×0,74 des
@@ -340,7 +341,7 @@
 
   // ---------------------------------------------------------------- réglages
   const KEY = "skingap_affaires_v1";
-  const DEFAULTS = { tab: "offres", budget: null, budgetV: 2, minEur: 0.5, minPct: 3, horizon: 48, minLam: null, priceMin: null, priceMax: null,
+  const DEFAULTS = { tab: "offres", minEur: 0.5, minPct: 3, horizon: 48, minLam: null, priceMin: null, priceMax: null,
     unknown: "ignore", type: "all", cat: "", search: "", onlyNew: false, showAll: false, sortOff: "perday",
     z: 1, maxDays: 8, tpProb: 50, tpSell: "after", sortTp: "gap", patFam: "", patSt: "all", patLock: "all", sortPat: "recent",
     planOpen: null };    // liste de la sélection dépliée ; null = dépliée sur PC, repliée sur téléphone
@@ -354,7 +355,7 @@
   };
   const SORT_KEY = { offres: "sortOff", tp: "sortTp", pat: "sortPat" };
   const FKEYS = { all: ["priceMin", "priceMax", "type", "cat"],
-    offres: ["budget", "minEur", "minPct", "horizon", "minLam", "unknown", "onlyNew", "showAll"],
+    offres: ["minEur", "minPct", "horizon", "minLam", "unknown", "onlyNew", "showAll"],
     tp: ["minEur", "minPct", "z", "tpProb", "maxDays", "tpSell"], pat: ["patFam", "patSt", "patLock"] };
   const PAGE = 40, MIN_DAYS = 0.25, NEW_MS = 60 * 60e3, ODD_PRICE = 0.5, ODD_ROI = 0.6, FLOOR_MOVES_MS = 3 * 3600e3;
   let S = Object.assign({}, DEFAULTS);
@@ -362,8 +363,6 @@
   const HASH_TAB = { "#tp": "tp", "#patterns": "pat", "#offres": "offres" };
   if (HASH_TAB[location.hash]) S.tab = HASH_TAB[location.hash];
   if (!SORTS[S.tab]) S.tab = DEFAULTS.tab;
-  // Budget = ton solde (compte Revolut, voir balanceInfo) par défaut (demande du 02/12/2026) ; un montant saisi le remplace, vide = solde.
-  if (S.budgetV !== 2) { S.budget = null; S.budgetV = 2; }
   function save() { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) {} }
 
   // ---------------------------------------------------------------- outils
@@ -417,7 +416,7 @@
 
   // ---------------------------------------------------------------- données
   let CAT = null, CAT_T = 0, BY_NAME = new Map(), BOOK = null, CLOCK = null, CLOCK_T = 0, PAT = null, PAT_ERR = null;
-  let MINE = new Map(), loading = false, dataErr = null, SOLDE = null, ACC = null, ACC_T = 0, BAL = null;
+  let MINE = new Map(), loading = false, dataErr = null, SOLDE = null, ACC = null, ACC_T = 0, BAL = null, LIMIT = null;
   async function fetchJson(url) {
     const r = await fetch(url, { cache: "no-store" });
     if (!r.ok) throw new Error(url + " : HTTP " + r.status);
@@ -491,21 +490,35 @@
     return { eur: Math.max(0, Math.round((SOLDE.eur + plus - minus) * 100) / 100), src: "calc", base: SOLDE.eur, t: SOLDE.t,
       plus, minus, nPlus, nMinus, pending };
   }
-  const budgetOf = () => S.budget !== null && S.budget !== undefined ? S.budget : BAL ? BAL.eur : null;
+  // Budget saisi (demande du 22/12/2026) : enregistré sur le serveur (../api/solde, champs budget et budgetT), donc le même
+  // sur tous les appareils et outils, moins les achats payés depuis. Sans budget saisi, le budget est le solde.
+  function budgetInfo() {
+    if (!SOLDE || typeof SOLDE.budget !== "number") return null;
+    let minus = 0, nMinus = 0;
+    for (const t of (ACC && ACC.tx) || []) {
+      if (t.kind !== "achat" || t.status !== "complete" || !(Date.parse(t.updated_at || t.created_at || "") > SOLDE.budgetT)) continue;
+      minus += Number(t.amount) || 0; nMinus++;
+    }
+    return { eur: Math.max(0, Math.round((SOLDE.budget - minus) * 100) / 100), base: SOLDE.budget, t: SOLDE.budgetT, minus, nMinus };
+  }
+  const budgetOf = () => LIMIT ? LIMIT.eur : BAL ? BAL.eur : null;
+  async function saveSolde(body) {
+    try {
+      const r = await fetch("../api/solde", { method: "POST", cache: "no-store", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+      const d = await r.json();
+      if (!r.ok) throw new Error(d && d.error ? d.error : "HTTP " + r.status);
+      SOLDE = d;
+    } catch (e) { window.alert("Pas enregistré : " + e.message); }
+    syncControls();
+    recompute();
+  }
   async function setSolde() {
     const cur = BAL ? BAL.eur : "";
     const v = window.prompt("Ton solde Revolut actuel, en euros :", cur === "" ? "" : String(cur).replace(".", ","));
     if (v === null) return;
     const val = Number(String(v).replace(/\s/g, "").replace("€", "").replace(",", "."));
     if (!(val >= 0)) { window.alert("Montant illisible : " + v); return; }
-    try {
-      const r = await fetch("../api/solde", { method: "POST", cache: "no-store", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ eur: val }) });
-      const d = await r.json();
-      if (!r.ok) throw new Error(d && d.error ? d.error : "HTTP " + r.status);
-      SOLDE = d;
-      if (S.budget !== null) { S.budget = null; save(); syncControls(); }
-      recompute();
-    } catch (e) { window.alert("Solde pas enregistré : " + e.message); }
+    await saveSolde({ eur: val });      // efface aussi un budget saisi
   }
 
   function passCommon(it) {
@@ -640,9 +653,10 @@
   function recompute() {
     if (!BOOK || !CAT) { renderStatus(); return; }
     BAL = balanceInfo();
+    LIMIT = budgetInfo();
     LISTS = { offres: computeOffers(), tp: computeTp(), pat: computePat() };
     // filtres changés depuis : nouvelle référence, sans comparaison (le changement viendrait des filtres, pas de la photo)
-    const fsig = JSON.stringify([S.budget, S.minEur, S.minPct, S.horizon, S.minLam, S.priceMin, S.priceMax, S.unknown, S.type, S.cat,
+    const fsig = JSON.stringify([LIMIT && LIMIT.base, S.minEur, S.minPct, S.horizon, S.minLam, S.priceMin, S.priceMax, S.unknown, S.type, S.cat,
       S.search, S.onlyNew, S.showAll]);
     const cur = new Map(LISTS.offres.filter(r => !r.weak).map(r => [r.key, offerSig(r)]));
     if (!LAST_PHOTO || LAST_PHOTO.fsig !== fsig) {
@@ -1127,6 +1141,17 @@
     if (BAL.pending) parts.push(eur(BAL.pending) + " de retrait en cours, compté à l'arrivée");
     return parts.join(" ") + ", d'après l'historique du compte (mis à jour toutes les 5 min).";
   }
+  function budgetNote() {
+    const n = LIMIT.nMinus;
+    return "Budget de " + eur(LIMIT.base) + " saisi " + fmtWhen(LIMIT.t, Date.now()) + (n ? " − " + eur(LIMIT.minus) + " (" + n + " achat" + (n > 1 ? "s" : "") + " payé" + (n > 1 ? "s" : "") + ")" : "")
+      + ". Le même sur tous tes appareils et outils.";
+  }
+  function noLimitBtn() {
+    const b = el("button", "btn small", "↺ revenir au solde");
+    b.type = "button";
+    b.onclick = e => { e.stopPropagation(); saveSolde({ budget: null }); };
+    return b;
+  }
   function soldeBtn(label) {
     const b = el("button", "btn small", label);
     b.type = "button";
@@ -1141,6 +1166,13 @@
     box.innerHTML = "";
     if (!PLAN) {
       const head = el("div", "plan-head");
+      if (budgetOf() !== null) {
+        head.appendChild(el("span", "plan-title", "Plus de budget"));
+        head.appendChild(el("span", "plan-kpis", LIMIT ? budgetNote() : soldeNote()));
+        head.appendChild(LIMIT ? noLimitBtn() : soldeBtn("✎ corriger le solde"));
+        box.appendChild(head);
+        return;
+      }
       head.appendChild(el("span", "plan-title", "Ton solde Revolut"));
       head.appendChild(el("span", "plan-kpis", "pas encore connu : donne-le une fois, la page le tient ensuite à jour"));
       head.appendChild(soldeBtn("Indiquer mon solde"));
@@ -1152,8 +1184,8 @@
     const head = el("div", "plan-head");
     head.title = open ? "Replier la liste" : "Voir les offres choisies";
     head.onclick = () => { S.planOpen = !open; save(); renderPlan(); };
-    head.appendChild(el("span", "plan-title", (S.budget === null ? "Sélection pour ton solde : " : "Sélection pour ") + eur(PLAN.budget)
-      + (S.budget === null ? "" : " (budget saisi)")));
+    head.appendChild(el("span", "plan-title", (LIMIT ? "Sélection pour " : "Sélection pour ton solde : ") + eur(PLAN.budget)
+      + (LIMIT ? " (budget saisi)" : "")));
     const k = el("div", "plan-kpis");
     if (!PLAN.pick.length) {
       k.appendChild(el("span", "", PLAN.cand ? "aucune offre rentable ne tient dans ce budget" : "aucune offre rentable avec ces réglages pour l'instant"));
@@ -1182,12 +1214,12 @@
       box.appendChild(list);
     }
     if (open || !PLAN.pick.length) box.appendChild(el("div", "plan-note", "Les offres qui rapportent le plus par euro et par jour, ajoutées tant qu'elles tiennent dans "
-      + (S.budget === null ? "ton solde" : "le budget saisi") + ", marquées ★ dans la liste. Revois chaque annonce sur Skinport avant d'acheter."));
-    const sn = soldeNote();
-    if (S.budget === null && (open || !PLAN.pick.length)) {
+      + (LIMIT ? "le budget saisi" : "ton solde") + ", marquées ★ dans la liste. Revois chaque annonce sur Skinport avant d'acheter."));
+    const sn = LIMIT ? budgetNote() : soldeNote();
+    if (open || !PLAN.pick.length) {
       const n = el("div", "plan-note");
       if (sn) n.append(sn + " ");
-      n.appendChild(soldeBtn("✎ corriger le solde"));
+      n.appendChild(LIMIT ? noLimitBtn() : soldeBtn("✎ corriger le solde"));
       box.appendChild(n);
     }
   }
@@ -1247,7 +1279,7 @@
     const c = [];
     const add = (label, value, key) => c.push([label, value, key]);
     if (S.tab === "offres") {
-      add("budget", S.budget !== null ? eur(S.budget) + " (saisi)" : BAL ? "solde " + eur(BAL.eur) : "solde inconnu", "budget");
+      add("budget", LIMIT ? eur(LIMIT.eur) + " (saisi)" : BAL ? "solde " + eur(BAL.eur) : "solde inconnu", "budget");
       add("gain ≥", eur(S.minEur || 0), "minEur");
       add("marge ≥", num(S.minPct || 0) + " %", "minPct");
       add("revendu en", hz(S.horizon), "horizon");
@@ -1285,6 +1317,7 @@
   function render() {
     renderStatus();
     $("budget").placeholder = BAL ? "solde " + eur(BAL.eur) : "ton solde";
+    if (document.activeElement !== $("budget")) $("budget").value = LIMIT ? LIMIT.base : "";      // changé sur un autre appareil
     document.querySelectorAll("#tabs button").forEach(b => { const on = b.dataset.t === S.tab; b.classList.toggle("on", on); b.setAttribute("aria-selected", on); });
     document.querySelectorAll(".only-offres").forEach(e => e.classList.toggle("hidden", S.tab !== "offres"));
     document.querySelectorAll(".only-tp").forEach(e => e.classList.toggle("hidden", S.tab !== "tp"));
@@ -1302,7 +1335,7 @@
   function syncControls() {
     document.querySelectorAll("#horizon button").forEach(x => x.classList.toggle("on", Number(x.dataset.h) === S.horizon));
     const set = (id, v) => { $(id).value = v ?? ""; };
-    set("budget", S.budget); set("minEur", S.minEur); set("minPct", S.minPct); set("minLam", S.minLam);
+    set("budget", SOLDE && SOLDE.budget); set("minEur", S.minEur); set("minPct", S.minPct); set("minLam", S.minLam);
     set("priceMin", S.priceMin); set("priceMax", S.priceMax); set("z", S.z); set("tpProb", S.tpProb); set("maxDays", S.maxDays);
     $("tpSell").value = S.tpSell; $("unkSel").value = S.unknown; $("typeSel").value = S.type; $("catSel").value = S.cat;
     $("patFamSel").value = S.patFam; $("patStSel").value = S.patSt; $("patLockSel").value = S.patLock;
@@ -1329,7 +1362,8 @@
       S[key] = v; changed(true);
     };
   };
-  bindNum("budget", "budget", { min: 0 });
+  // Enregistré en quittant le champ (ou Entrée), pas à chaque chiffre : les autres outils liraient un montant à moitié tapé.
+  $("budget").onchange = e => { const v = numOrNull(e.target.value); saveSolde({ budget: v === null ? null : Math.max(0, v) }); };
   bindNum("minEur", "minEur", { empty: 0, min: 0 });
   bindNum("minPct", "minPct", { empty: 0, min: 0 });
   bindNum("minLam", "minLam", { min: 0 });
