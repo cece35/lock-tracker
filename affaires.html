@@ -238,7 +238,7 @@
       <label for="unkSel">Annonces pas vues dans le flux</label>
       <select id="unkSel"><option value="ignore">annonce suivante estimée</option><option value="estimate">toutes estimées (très prudent)</option></select></div>
     <!-- Trade-protect -->
-    <div class="f only-tp" title="Marge de sécurité = z × volatilité × √(jours restants + 2). 0 = aucune marge, 1 = défaut (~16 % de cas défavorables), 2 = très prudent.">
+    <div class="f only-tp" title="Marge de sécurité = z × baisse mesurée dans le mauvais cas sur six jusqu'à la fin de la protection (réapprise chaque nuit), plus une petite marge quand le skin se vend peu. 0 = presque aucune marge, 1 = défaut, 2 = très prudent.">
       <label for="z">Prudence (z)</label><div class="row"><input type="number" id="z" min="0" max="3" step="0.25" inputmode="decimal"></div></div>
     <div class="f only-tp"><label for="tpProb">Proba de revente sous 48 h ≥</label>
       <div class="row"><input type="number" id="tpProb" min="0" max="100" step="5" inputmode="numeric"><span>%</span></div></div>
@@ -296,13 +296,17 @@
     <p><b>Prix de référence</b> = prix habituel de l'item pour le float du lot (celui de son pire exemplaire), d'après ses
     ventes tradables des 7 derniers jours vues dans le flux : sans les ventes à part (stickers, charms, name tag, Factory New
     sous 0,01, vendus jusqu'à 11 fois le prix habituel) ni les ventes hors normes (plus de ×1,35 ou moins de ×0,74 des
-    autres), chaque vente ramenée au float du lot (un meilleur float se vend plus cher, d'autant plus que le skin est cher :
-    jusqu'à +10 % pour une arme à partir de 20 €, +46 % pour des gants au-dessus de 130 €, rien de mesurable pour les
-    couteaux), les ventes récentes et de floats proches comptant plus, sans qu'une vente pèse plus du tiers du total (une
-    seule vente récente ne fait pas le prix d'un marché mince). Le plafond de revente est le haut de ces ventes. Float
+    autres), chaque vente ramenée au niveau de prix d'aujourd'hui (le marché bouge de quelques % par semaine) et au float du
+    lot (un meilleur float se vend plus cher, surtout pour les gants et les skins chers), les ventes récentes et de floats
+    proches comptant plus, sans qu'une vente pèse plus du tiers du total (une seule vente récente ne fait pas le prix d'un
+    marché mince). Le plafond de revente est le haut de ces ventes, plus bas quand il y en a peu. Float
     inconnu (annonce pas vue dans le flux) : prix d'un mauvais float. Vérifié sur les ventes du 07 au 15/12 : erreur
     médiane 3,3 % pour les items à float (4,0 % avec la médiane simple d'avant), 6 % pour les meilleurs floats au-dessus de
     10 € (11 %), 1,7 % pour les items sans float (3,0 %).</p>
+    <p><b>L'estimation s'améliore toute seule</b> : toutes les 10 minutes, le serveur compare ses prix aux ventes qui viennent
+    d'avoir lieu et corrige le niveau du marché. Chaque nuit, il réapprend sur les 35 derniers jours du flux ce que valent un
+    bon float (avec un réglage par skin), un fade ou un bleu rare, et la marge à garder sur les offres trade-protect ; un
+    nouveau réglage n'est gardé que s'il prédit bien des ventes qu'il n'a pas vues. <span id="precision"></span></p>
     <p><b>Annonces pas vues dans le flux</b> : celles mises en vente avant le début de l'enregistrement et jamais modifiées
     (souvent la plupart). Par défaut, quand l'annonce suivante n'a pas été vue, son prix est estimé d'après 1 754 achats de
     l'annonce la moins chère rejoués sur le flux (07–15/12, photos de l'API toutes les 5 min) : juste après l'achat, une
@@ -320,11 +324,13 @@
     <p><span class="warn">⚠ prix peut-être baissé</span> : annonce vue il y a plus de 24 h ; le flux ne signale pas les
     baisses de prix (mesuré du 19 au 27/11 : ~45 % des annonces vendues après 1 à 3 jours l'ont été à un autre prix, presque
     toujours plus bas). <b>Vérifier</b> : demande au VM si les annonces ont été vendues depuis le carnet affiché.</p>
-    <p><b>Trade-protect</b> : offres achetables tout de suite, livrées à la fin de leur protection ; gain affiché après une
-    marge de sécurité (z × volatilité × √(jours + 2)). <b>Patterns rares</b> : exemplaires dont le # (template, % de bleu,
-    % de fade) se vend cher, mis en vente au prix d'un exemplaire ordinaire. Fade : revente = prix normal × prime mesurée
-    sur les ventes du flux pour ce % de fade (par exemple ×1,30 pour une M4A1-S à 98–99 %), comptée aux 3/4 quand l'arme a
-    peu de ventes à ce niveau ; la revente au prix du fade est lente (31 % sous 3 jours, 46 % sous 7 jours).</p>
+    <p><b>Trade-protect</b> : offres achetables tout de suite, livrées à la fin de leur protection. Valeur = prix de référence
+    pour le float de l'offre ; marge retirée = z × la baisse du mauvais cas sur six jusqu'à la fin de la protection (mesurée
+    sur 14 483 offres suivies, réapprise chaque nuit ; la hausse du marché n'est jamais comptée), plus une petite marge quand
+    le skin se vend peu. <b>Patterns rares</b> : exemplaires dont le # (template, % de bleu, % de fade) se vend cher, mis en
+    vente au prix d'un exemplaire ordinaire. Fade et bleu : revente = prix normal × prime mesurée sur les ventes du flux pour
+    ce % (par exemple ×1,30 pour une M4A1-S à 98–99 % de fade) ; la revente à ce prix est lente (fade : 31 % sous 3 jours,
+    46 % sous 7 jours).</p>
   </details>
   <footer>Carnet rechargé toutes les 3 min (prix : toutes les 10 min). Ancienne page :
     <a href="skingap.html">tableau complet des prix</a>.</footer>
@@ -459,6 +465,7 @@
         sel.value = cats.includes(S.cat) ? S.cat : "";
       }
       BOOK = book;
+      A.setLearned(book.app);          // réglages réappris chaque nuit par le VM (constantes de annonces-core.js s'ils manquent)
       if (!CLOCK || Date.now() - CLOCK_T > 10 * 60e3) { CLOCK = buildClock(BOOK.hour_profile_utc, Date.now()); CLOCK_T = Date.now(); }
       dataErr = null;
       recompute();
@@ -605,7 +612,7 @@
 
   function computeTp() {
     const ctx = { z: S.z, maxDays: S.maxDays, minProb: (S.tpProb || 0) / 100, minEur: S.minEur || 0, minPct: S.minPct || 0, sell: S.tpSell,
-      ageDays: (Date.now() - BOOK.generated) / 86400e3 };
+      ageDays: (Date.now() - BOOK.generated) / 86400e3, hc: BOOK.stats_hours_covered || 0, nowMs: Date.now() };
     const out = [];
     for (const key in BOOK.items) {
       const b = BOOK.items[key];
@@ -650,8 +657,16 @@
   // prix d'achat changé, nouvelles offres), pour voir que le prix le plus bas a bien été revérifié.
   let LAST_PHOTO = null, PHOTO_DIFF = null;
   const offerSig = r => r.lot.units.map(u => Math.round(u.p * 100)).join(",");
+  // Précision mesurée par le VM sur les ventes des 7 derniers jours (book.json « app.err » : [ventes, erreur, erreur sans le
+  // niveau du marché] par groupe), affichée dans « Comment lire cette page ».
+  function renderPrecision() {
+    const e = BOOK && BOOK.app && BOOK.app.err, G = ["armes 1–10 €", "armes 10–50 €", "armes > 50 €", "couteaux", "gants", "caisses", "stickers", "autres"];
+    $("precision").textContent = !Array.isArray(e) || e.length !== 8 ? "" : "Écart médian entre le prix estimé et le prix payé, ventes des 7 derniers jours : "
+      + G.map((g, i) => e[i] && e[i][0] >= 30 && e[i][1] > 0 ? g + " " + num(e[i][1] * 100, 1) + " %" : "").filter(Boolean).join(", ") + ".";
+  }
   function recompute() {
     if (!BOOK || !CAT) { renderStatus(); return; }
+    renderPrecision();
     BAL = balanceInfo();
     LIMIT = budgetInfo();
     LISTS = { offres: computeOffers(), tp: computeTp(), pat: computePat() };
@@ -1024,15 +1039,19 @@
   function tpCard(r) {
     const { it, b, t } = r, o = t.best, vf = verifFor("tp", r);
     const card = el("article", "card");
-    const meta = [catFr(it), typeLabel(it.n), "volatilité ≈ " + num(t.sigma.s * 100, 1) + " %/j"].filter(Boolean).join(" · ");
+    const L = !!t.learned, now = S.tpSell === "now";      // L : valeur au float de l'offre et marge apprises (24/12/2026)
+    const meta = [catFr(it), typeLabel(it.n), L ? o.n + " ventes comptées" : "volatilité ≈ " + num(t.sigma.s * 100, 1) + " %/j"].filter(Boolean).join(" · ");
     card.appendChild(headOf(it, meta, signed(o.gap), o.gap >= 0 ? "pos" : "neg", pct(o.roi) + " · " + pct(o.roiDay) + "/j"));
     const li = listedInfo(o, Date.now());
     const stats = el("div", "c-stats");
     stats.appendChild(stat("Acheter", eur(o.p), "protection " + num(o.d, 1) + " j" + (o.wear === null || o.wear === undefined ? "" : " · usure " + o.wear.toFixed(4)), "",
       "Offre trade-protect : achetée maintenant, livrée à la fin de sa protection"));
-    stats.appendChild(stat("Revendre", eur(o.resale), "net " + eur(o.netR) + (S.tpSell === "now" ? " · tout de suite" : " · proba 48 h " + Math.round(t.prob * 100) + " %"), "",
-      S.tpSell === "now" ? "Revente tout de suite, encore sous trade-protect" : "Revente une fois l'item tradable (prix « Très rapide »)"));
-    stats.appendChild(stat("Marge de sécurité", "−" + eur(o.margin), num(o.marginPct * 100, 1) + " % · écart brut " + signed(o.gapExp), "",
+    stats.appendChild(stat("Revendre", eur(o.resale), "net " + eur(o.netR) + (now ? " · tout de suite" : " · proba 48 h " + Math.round(t.prob * 100) + " %"), "",
+      now ? "Revente tout de suite, encore sous trade-protect" + (L ? ", marge déjà retirée" : "")
+        : L ? "Revente une fois l'item tradable, marge déjà retirée ; probabilité de vendre sous 48 h à ce prix" : "Revente une fois l'item tradable (prix « Très rapide »)"));
+    if (L) stats.appendChild(stat("Vaut aujourd'hui", eur(o.V0), "marge −" + num(o.marginPct * 100, 1) + " %" + (now ? " · protégé ≈ " + eur(o.V) : ""), "",
+      "Prix payé en ce moment pour ce skin à ce float (tradable). Marge : baisse du mauvais cas sur six jusqu'à la fin de la protection, mesurée sur les offres passées, plus une petite marge quand le skin se vend peu"));
+    else stats.appendChild(stat("Marge de sécurité", "−" + eur(o.margin), num(o.marginPct * 100, 1) + " % · écart brut " + signed(o.gapExp), "",
       "z × volatilité × √(jours d'exposition) : le prix peut bouger pendant la protection"));
     card.appendChild(stats);
     const extra = el("div", "c-extra");
@@ -1048,9 +1067,12 @@
     if (line) card.appendChild(line);
     if (EXPANDED.has("tp|" + r.key)) {
       const d = el("div", "detail");
-      d.appendChild(el("p", "", "Volatilité " + num(t.sigma.s * 100, 1) + " %/jour, " + t.sigma.src + " · marge = " + S.z + " × σ × √(jours d'exposition) · min tradable actuel " + eur(it.ask)));
+      d.appendChild(el("p", "", L
+        ? "Valeur = ventes tradables des 7 derniers jours au prix du marché d'aujourd'hui, ramenées au float de l'offre"
+          + (o.prem > 0.005 ? " (prime ×" + num(Math.exp(o.prem), 2) + ")" : "") + " · marge = " + S.z + " × baisse du mauvais cas sur six + doute (" + o.n + " ventes) · min tradable actuel " + eur(it.ask)
+        : "Volatilité " + num(t.sigma.s * 100, 1) + " %/jour, " + t.sigma.src + " · marge = " + S.z + " × σ × √(jours d'exposition) · min tradable actuel " + eur(it.ask)));
       const tw = el("div", "tw"), tb = el("table"), th = el("tr");
-      for (const h of ["Prix", "Mise en vente", "Jours", "Usure", "Revente", "Écart", "Marge", "Gain", "ROI/j"]) th.appendChild(el("th", "", h));
+      for (const h of ["Prix", "Mise en vente", "Jours", "Usure", L ? "Valeur" : "Revente", "Écart", "Marge", "Gain", "ROI/j"]) th.appendChild(el("th", "", h));
       tb.appendChild(th);
       for (const x of t.offers) {
         const tr = el("tr");
@@ -1058,7 +1080,7 @@
         tr.appendChild(el("td", "", listedInfo(x, Date.now()).main));
         tr.appendChild(el("td", "", num(x.d, 1)));
         tr.appendChild(el("td", "", x.wear === null || x.wear === undefined ? "—" : x.wear.toFixed(4)));
-        tr.appendChild(el("td", "", eur(x.resale)));
+        tr.appendChild(el("td", "", eur(L ? x.V : x.resale)));
         tr.appendChild(el("td", "", signed(x.gapExp)));
         tr.appendChild(el("td", "", "−" + eur(x.margin)));
         tr.appendChild(el("td", x.gap >= 0 ? "pos" : "neg", signed(x.gap)));
@@ -1082,11 +1104,14 @@
     const seedOk = c.fam !== "charm" && c.seed !== null && c.seed !== undefined;
     stats.appendChild(stat("Pattern", fmtPatX(c.fam, c.x), seedOk ? "seed " + c.seed : "", "", "Template du charm, % de bleu (Heat Treated, Case Hardened) ou % de fade"));
     stats.appendChild(stat("Prix", eur(c.p), "ordinaire ≈ " + eur(c.base)));
-    const fadeCurve = c.fam === "fade" && c.m;     // patterns.py depuis le 19/12 : prix normal × prime du % de fade
-    if (fadeCurve) {
+    // patterns.py : prix normal × prime du % de fade (19/12) ou de bleu (24/12), réapprise chaque nuit ; V0 = valeur d'aujourd'hui,
+    // avant la marge (protection, peu de ventes)
+    const curve = !!c.m, what = c.fam === "fade" ? "fade" : "bleu";
+    if (curve) {
       const mu = c.mu || c.m;
-      stats.appendChild(stat("Revente", "≈ " + eur(c.V), "net " + eur(net(c.V)) + " · prime ×" + num(mu, 3) + " · " + c.n_comps + " ventes", "",
-        "Prix normal × prime mesurée sur les ventes du flux (30 j) pour ce % de fade" +
+      stats.appendChild(stat("Revente", "≈ " + eur(c.V), "net " + eur(net(c.V)) + " · prime ×" + num(mu, mu < 2 ? 3 : 1) + " · " + c.n_comps + " ventes", "",
+        "Prix normal × prime mesurée sur les ventes du flux pour ce % de " + what +
+        (c.V0 ? " ; vaut " + eur(c.V0) + " aujourd'hui, marge déjà retirée" : "") +
         (mu !== c.m ? " ; ×" + num(c.m, 2) + " surtout appris sur les autres armes, compté aux 3/4 faute de ventes de cette arme à ce niveau" : "")));
     } else {
       stats.appendChild(stat("Revente", "≥ " + eur(c.V), "net " + eur(net(c.V)) + " · " + c.n_comps + " vente(s) comparable(s)", "",
@@ -1097,8 +1122,8 @@
     extra.appendChild(beRow(c.p, c.V, false));
     card.appendChild(extra);
     const w = el("div", "warns");
-    w.appendChild(el("div", "c-meta", "Vue dans le flux " + fmtWhen(c.t, now) + (fadeCurve
-      ? " · revente au prix du fade lente : 31 % sous 3 j, 46 % sous 7 j" + (patLocked(c, now) ? ", après la protection" : "")
+    w.appendChild(el("div", "c-meta", "Vue dans le flux " + fmtWhen(c.t, now) + (curve
+      ? " · revente au prix du " + what + " lente" + (c.fam === "fade" ? " : 31 % sous 3 j, 46 % sous 7 j" : "") + (patLocked(c, now) ? ", après la protection" : "")
       : " · revente sans doute lente : peu d'acheteurs cherchent un pattern précis")));
     if (st.key === "listed" && now - c.t > STALE_MS) { const x = el("div", "warn", "⚠ prix peut-être baissé (vu il y a plus de 24 h)"); x.title = STALE_TITLE; w.appendChild(x); }
     card.appendChild(w);
@@ -1118,13 +1143,13 @@
         c.nst ? c.nst + " sticker(s) appliqué(s)" : "", c.nch ? "charm appliqué" : "",
         c.alerted ? "alerte ntfy envoyée à " + hhmm(c.alerted) : "pas d'alerte"].filter(Boolean).join(" · ")));
       const tw = el("div", "tw"), tb = el("table"), th = el("tr");
-      for (const h of [fadeCurve ? "Ventes au fade le plus proche (même arme)" : "Ventes comparables", "Prix", "Usure", "Date"]) th.appendChild(el("th", "", h));
+      for (const h of [curve ? "Ventes proches (même arme)" : "Ventes comparables", "Prix", "Usure", "Date"]) th.appendChild(el("th", "", h));
       tb.appendChild(th);
       for (const h of c.comps) {
         const tr = el("tr");
         tr.appendChild(el("td", "", fmtPatX(c.fam, h[0])));
         tr.appendChild(el("td", "", eur(h[1])));
-        tr.appendChild(el("td", "", (h[2] || "—") + (h[4] || fadeCurve ? "" : " (compte pour moitié)")));
+        tr.appendChild(el("td", "", (h[2] || "—") + (h[4] || curve ? "" : " (compte pour moitié)")));
         tr.appendChild(el("td", "", fmtWhen(h[3], now)));
         tb.appendChild(tr);
       }

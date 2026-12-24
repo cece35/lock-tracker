@@ -981,10 +981,10 @@ Le prix habituel d'un item (`refPrice`) se calcule pour le float du lot, celui d
 - les ventes **à part** sont écartées : stickers, charms, name tag, Factory New sous 0,01 (vendus jusqu'à 11 fois le prix habituel sous 2 €). S'il reste moins de 3 ventes, on les garde toutes ;
 - chaque vente est **ramenée au float du lot** par la prime de float (`floatPrem`) ;
 - les ventes **hors normes** sont écartées : plus de ×1,35 ou moins de ×0,74 de la médiane des autres ;
-- reste une **médiane pondérée** : le poids d'une vente est divisé par 2 tous les 2 jours (plus un fond de 0,1), et réduit pour les floats éloignés (gaussienne de 0,2 en position d'usure) ;
+- reste une **médiane pondérée** : le poids d'une vente est divisé par 2 chaque jour (plus un fond de 0,1 ; tous les 2 jours avant le 24/12/2026), et réduit pour les floats éloignés (gaussienne de 0,2 en position d'usure) ;
 - aucune vente ne pèse plus du tiers du total. Sinon, dans un marché mince, une seule vente récente faisait le prix. C'est quand le prix de référence dépasse nettement la médiane simple que naissent les offres trop belles : sur les ventes test où il la dépasse de plus de 10 %, 21 % étaient surestimées de plus de 15 % ; avec cette limite, 13 % (18 % au lieu de 34 % avec 3 à 5 ventes). L'erreur médiane d'ensemble passe de 3,2 à 3,3 %.
 
-Le plafond de revente est le 90e centile pondéré de ces ventes, rétréci vers +10 % quand elles sont peu nombreuses, au moins +3 %. Un float inconnu (annonce au min de l'API) prend le prix d'un mauvais float.
+Le plafond de revente est le 90e centile pondéré de ces ventes, rétréci vers +10 % quand elles sont peu nombreuses, au moins +3 %, moins une marge de doute (voir ci-dessous). Un float inconnu (annonce au min de l'API) prend le prix d'un mauvais float.
 
 **Position du float** : 0 pour le meilleur float possible de l'usure, 1 pour le pire. Les bornes de l'usure sont ramenées à la vraie plage de float du skin quand elle est plus étroite (`fr` de `skins.json`, d'après `min_float` / `max_float` du catalogue public ByMykel).
 
@@ -1010,6 +1010,38 @@ Le plafond est dépassé par 16 % des ventes de gants à mauvais float. Le 90e c
 
 Avec ce prix et la position du float, la part de vendus à 48 h prévue pour les meilleurs floats au-dessus de 20 € est de 37 %, pour 40 % en réalité ; sans le float, elle était de 30 %.
 
+## Estimation qui s'améliore toute seule (24/12/2026)
+
+Le VM compare en continu ses estimations aux ventes qui viennent d'avoir lieu et transmet ses réglages dans `book.json`. La page les reçoit avec `setLearned` (`annonces-core.js`). Un réglage absent ou hors bornes est ignoré : les constantes du fichier servent alors de repli, comme avant.
+
+**Niveau du marché, toutes les 10 min.** Les prix montent ou baissent de quelques % par semaine, et pas au même rythme pour les gants, les caisses ou les armes. Pour chacun des 8 groupes (armes 1–10 €, 10–50 €, plus de 50 €, couteaux, gants, caisses, stickers, autres), un indice journalier est refait à partir des ventes des 7 derniers jours. Les prix de `sales_t_x` sont ramenés au niveau d'aujourd'hui avant d'être envoyés (centimes avec décimales). L'écart moyen constaté sur les ventes des 96 dernières heures corrige le niveau (±5 % au plus). Si l'indice fait moins bien que les prix bruts dans un groupe, il y est coupé.
+
+**Réglages réappris chaque nuit**, sur les 35 derniers jours du flux :
+- prime de float (`app.fprem`), plus un facteur propre à chaque skin assez vendu (`kf`) ;
+- prime des patterns recherchés : % de fade, % de bleu ;
+- offres trade-protect : marge à garder (`app.tp`) et prix d'une vente encore sous protection (`app.tpn`).
+
+Un réglage réappris ne remplace l'ancien que s'il prédit aussi bien des ventes qu'il n'a pas vues.
+
+**Marge de doute.** On retient surtout les skins dont le prix est surestimé : c'est là que l'annonce paraît bon marché. Le plafond de revente baisse donc de 30 % / √(nombre de ventes), 10 % sans float.
+
+Erreur médiane sur les ventes du 29/11 au 23/12, chacune prédite avec ce qui était connu avant elle :
+
+| | nouveau calcul | calcul du 16/12 |
+|---|---|---|
+| armes 1–10 € | 3,6 % | 4,4 % |
+| armes 10–50 € | 4,0 % | 4,8 % |
+| armes plus de 50 € | 4,1 % | 4,9 % |
+| couteaux | 3,7 % | 4,2 % |
+| gants | 3,9 % | 4,3 % |
+| caisses | 1,8 % | 2,9 % |
+| stickers | 1,5 % | 1,7 % |
+| autres | 1,4 % | 1,7 % |
+
+Offres à 48 h rejouées du 05 au 21/12, jugées sur les ventes des 3 jours suivants : 73 % gagnantes (63 % avec le calcul du 16/12), pour 40 % d'offres en moins et un gain total 19 % plus élevé. Sans la marge de doute, 52 %.
+
+L'aide de la page (« Comment lire cette page ») affiche l'erreur mesurée sur les 7 derniers jours, par groupe (`app.err`).
+
 ## Mise en vente (25/11/2026)
 
 Une annonce intéressante part en général en moins de 24 h. La colonne **Mise en vente** (lots et offres trade-protect, et le détail de chaque lot) donne l'heure à laquelle l'annonce est apparue ou a été modifiée : « 14:32 » aujourd'hui, sinon « hier 23:10 » ou « 24/11 09:10 ». Le tri **Plus récentes** met les plus fraîches en tête.
@@ -1024,6 +1056,14 @@ Une annonce intéressante part en général en moins de 24 h. La colonne **Mise 
 ## Offres trade-protect
 
 Les jours restants de chaque offre sont exacts, lus dans le carnet.
+
+**Calcul du 24/12/2026** (`tpOffersLearned`) :
+- **Valeur** : prix de référence tradable du skin, aujourd'hui, au float de l'offre. Au plus 1,2 × l'annonce tradable la moins chère (prime de float comprise). Un skin dont la valeur dépasse 1,35 × la médiane brute de ses ventes est écarté : il a deux niveaux de prix, comme l'AWP Asiimov BS (70 €, ou 300 € quand il est très usé).
+- **Marge** = z × baisse du mauvais cas sur six jusqu'à 1 jour après la fin de la protection, plus le doute (15 % / √(nombre de ventes), 5 % sans float). Elle est mesurée par groupe et par jours restants sur les offres passées (14 483 suivies jusqu'au bout pour les constantes de repli), et réapprise chaque nuit. La hausse du marché n'est jamais comptée ; une baisse en cours s'ajoute à la marge.
+- **Filtre** : chances de revendre sous 48 h à ce prix, une fois l'item tradable, d'après le modèle de délai (50 % par défaut).
+- **Revente tout de suite**, encore sous protection : valeur × prix mesuré des ventes protégées (0,95 à moins d'un jour, 0,80 à plus de 7 jours pour une arme de 10 à 50 € ; 0,98 à 0,85 pour une caisse), 1 centime sous les autres offres.
+
+**Calcul d'avant**, gardé pour les skins à moins de 3 ventes tradables en 7 jours :
 - **Écart affiché** = écart attendu − z·σ·√(jours restants + 2).
 - **σ** (volatilité journalière) : tirée des prix typiques des ventes 24 h / 7 j / 30 j / 90 j, avec un plancher de **5 %/jour** (6 % sans estimation) depuis le 27/11/2026. Mesuré sur les photos horaires du 20 au 27/11 (min tradable à midi des skins à ≥ 10 annonces, ≥ 1 €, ≥ 10 ventes en 7 j) : avec z = 1, le prix doit passer sous la marge ~16 % du temps. Avec l'ancien plancher de 1,5 %/jour, il y passait 28 à 48 % du temps (2 à 6 jours d'exposition) ; avec 5 %/jour, 14 à 16 %. La plupart des skins sont donc au plancher. Sur les données du 27/11, l'onglet était déjà vide à z = 1 ; à z = 0,5 il passe de 10 offres à 1.
 - **Filtre** : seuls les items revendables sous 48 h avec au moins 50 % de chances (`xp`) sont affichés.
@@ -1035,6 +1075,7 @@ Charms, Case Hardened, Heat Treated et Fade valent plus ou moins cher selon le #
 - Sur la page des prix, ils sont **masqués par défaut** (case « Masquer charms et skins à pattern ») ; affichés, ils portent un `#` et leur écart est grisé.
 
 L'onglet **Patterns rares** montre l'inverse : une annonce vue dans le flux dont le # se vend cher, mise en vente au prix d'un exemplaire ordinaire. Il lit `patterns.json`, écrit chaque minute sur le VM par `~/skinport-watch/patterns.py`, qui envoie aussi l'alerte ntfy (annonce de moins de 30 min). Un lien dans le dossier des fichiers statiques pointe vers `~/skinport-data/book/patterns.json`.
+- **Fade, Case Hardened et Heat Treated** (24/12/2026) : valeur = prix normal du skin au niveau du marché du jour × prime apprise pour ce % de fade ou de bleu, moins les marges ci-dessus. Il faut un gain net d'au moins 3 € et 5 % (2 € et 30 % pour Heat Treated). La règle suivante reste celle des charms.
 - **Valeur** : la plus basse des ventes comparables vues dans le flux (30 jours), ramenée au prix suggéré actuel. Comparables : même arme et finition (une autre usure compte pour moitié) ou même charm ; % de bleu entre x − 12 et x, % de fade entre x − 3 et x (annonces à 90 % ou plus), template à 5 000 près.
 - Seules comptent les ventes « au prix du pattern » : au moins 2 × le prix suggéré (1,2 × pour Fade, 1,4 × le prix habituel du charm).
 - Il faut 2 ventes comparables (1 pour Heat Treated) et un gain net d'au moins 2 € et 30 %.
