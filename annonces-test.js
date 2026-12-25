@@ -624,7 +624,11 @@ test("prix de référence : ventes à part (stickers, charms, nametag, FN sous 0
   const b1 = { sales_t_x: [1, 1.02, 0.98, 1.01, 0.99, 1, 1.03, 0.97, 1, 5].map((p, i) => sale(p, 10 + i)) };
   const r1 = A.refPrice(caseIt, b1, NaN, T0);
   near(r1.med, 1, 0.011, "la vente à 5 € ne compte pas"); assert.strictEqual(r1.outliers, 1); assert.strictEqual(r1.n, 9);
-  near(r1.cap, 1.03 * Math.exp(0.0), 0.04, "plafond près du haut des ventes normales");
+  near(r1.cap, 1.03, 0.04, "plafond près du haut des ventes normales");
+  near(A.REF.CAP_DOUBT, 0.3); near(A.REF.CAP_DOUBT_NF, 0.1);
+  A.REF.CAP_DOUBT_NF = 0;
+  near(A.refPrice(caseIt, { sales_t_x: b1.sales_t_x.slice() }, NaN, T0).cap, r1.cap * Math.exp(0.1 / 3), 1e-9, "marge de doute : 10 % / racine de 9 ventes");
+  A.REF.CAP_DOUBT_NF = 0.1;
   const ak = { n: "AK-47 | Test (Field-Tested)" };
   const b2 = { sales_t_x: [sale(10, 5, 0.3), sale(10.2, 6, 0.31), sale(9.9, 7, 0.32), sale(10.1, 8, 0.29), sale(10, 9, 0.3),
     sale(30, 4, 0.3, true), sale(25, 5, 0.3, true), sale(14, 6, 0.3, true)] };
@@ -726,6 +730,70 @@ test("items sans float : prix de référence sans prime, plafond de Skinport tou
   near(r.prem, 0, 1e-12); assert.ok(r.med >= 0.15 && r.med <= 0.16);
   const lot = A.bestLot(kw, kb, { minEur: 0.5, minPct: 5, horizonH: 48, budget: 0, hc: 168, nowMs: T0, unknown: "ignore" });
   near(lot.R, 0.14, 1e-9, "plafond de Skinport : 2 × 0,07 €"); assert.ok(lot.capSp && !lot.capRef);
+});
+
+// =====================================================================================
+// Estimation qui s'améliore toute seule (24/12/2026)
+// =====================================================================================
+const CURVES = [{ h: 0.4, A: [0.1, 0.1, 0.2, 0.2, 0.2], T: [0, 0, 0, 0, 0] }, { h: 0.3, A: [0.05, 0.05, 0.05, 0.05, 0.05], T: [0, 0, 0, 0, 0] },
+  { h: 0.8, A: [0.2, 0.2, 0.2, 0.3, 0.4], T: [0, 0, 0, 0, 0] }];
+const FT = { n: "AK-47 | Test (Field-Tested)", p: "https://skinport.com/market/rifle/ak-47?item=Test", xl: 6, xs: 40, xf: 38, xp: 0.8, ask: 41, min: 30 };
+// 12 ventes à 40 € au milieu de l'usure (0,265 : position 0,5, sans prime), une par demi-journée
+const ftBook = o => Object.assign({ q_t: 20, known_t: 5, sales_7d: 20, sales_t_7d: 12, sale_p10_p50_p90_7d: [3900, 4000, 4100], arr_t_7d: 0,
+  arr_t_q: null, g: 1, sales_t_x: Array.from({ length: 12 }, (_, i) => sale(40, 6 + 12 * i, 0.265)) }, o);
+
+test("réglages appris : courbes de prime et facteur du skin utilisés, réglages abîmés ignorés", () => {
+  const u = A.uOf(FT, 0.15), b = ftBook();
+  A.setLearned(null);
+  near(A.refPrice(FT, b, u, T0).med, 40 * Math.exp(A.floatPrem(0, u, 40)), 1e-6, "constantes du fichier");
+  A.setLearned({ fprem: CURVES });
+  near(A.refPrice(FT, b, u, T0).med, 40 * Math.exp(0.2 * (1 - 0.05 / 0.4)), 1e-6, "courbes apprises (même carnet : cache refait)");
+  near(A.refPrice(FT, ftBook({ kf: 1.5 }), u, T0).med, 40 * Math.exp(1.5 * 0.2 * (1 - 0.05 / 0.4)), 1e-6, "facteur propre au skin");
+  near(A.refPrice(FT, ftBook({ kf: 1.5 }), A.uOf(FT, 0.3), T0).med, 40, 1e-6, "mauvais float : aucun changement");
+  for (const bad of [{ fprem: CURVES.slice(1) }, { fprem: [CURVES[0], CURVES[1], { h: 0.8, A: [9, 0, 0, 0, 0], T: [0, 0, 0, 0, 0] }] },
+    { fprem: "x" }, { tp: { days: [3, 6], m: [[0.03]] } }, { tpn: [0.9] }, { fall: [1, 2] }, [], 3, "x"])
+    assert.strictEqual(Object.keys(A.setLearned(bad)).length, 0, "ignoré : " + JSON.stringify(bad));
+  A.setLearned(null);
+});
+
+test("trade-protect : valeur au float de l'offre, marge apprise, doute, chances sous 48 h", () => {
+  const D = 7, b = ftBook({ tp: [[3000, D, 0.15, T0, T0, null], [3000, D, 0.265, T0, T0, null], [3900, D, 0.265, T0, T0, null]] });
+  const ctx = { z: 1, maxDays: 8, minEur: 0.3, minPct: 4, minProb: 0, sell: "after", ageDays: 0, hc: 168, nowMs: T0 };
+  const t = A.tpOffers(FT, b, ctx);
+  assert.ok(t.learned); assert.strictEqual(t.offers.length, 2, "l'offre à 39 € n'est pas rentable");
+  assert.strictEqual(t.best.wear, 0.15, "à prix égal, le meilleur float rapporte plus");
+  near(t.best.V0, 40 * Math.exp(A.floatPrem(0, 0, 40)), 1e-6);
+  const mid = t.offers[1];
+  near(mid.resale, A.floorCents(40 * Math.exp(-0.07 - 0.15 / Math.sqrt(12))), 1e-9, "marge 7 % (plus de 6 jours) + doute de 12 ventes");
+  near(mid.gap, A.net(mid.resale) - 30, 1e-9); near(mid.gap, mid.gapExp - mid.margin, 1e-9);
+  assert.ok(mid.p48 > 0.05 && mid.p48 < 1, "chances sous 48 h : " + mid.p48);
+  assert.strictEqual(A.tpOffers(FT, b, Object.assign({}, ctx, { minProb: 0.999 })), null, "filtre sur les chances de revente");
+  assert.ok(A.tpOffers(FT, b, Object.assign({}, ctx, { z: 2 })).best.gap < t.best.gap, "plus prudent : gain plus petit");
+  A.setLearned({ tp: { days: [3, 6], m: [new Array(8).fill(0.02), new Array(8).fill(0.03), new Array(8).fill(0.10)] }, fall: [0, 0.01, 0, 0, 0, 0, 0, 0] });
+  near(A.tpMargin(1, 7), 0.10 + 0.08, 1e-12, "marge apprise + 8 jours de baisse à 1 %/jour");
+  near(A.tpMargin(1, 2), 0.02 + 0.03, 1e-12); near(A.tpMargin(0, 5), 0.03, 1e-12); near(A.tpMargin(1, 8), 0.10 + 0.09, 1e-12);
+  A.setLearned(null);
+  assert.strictEqual(A.tpOffers(FT, ftBook({ tp: [[9000, 7, 0.2, T0, T0, null]] }), ctx), null, "bien trop cher");
+  near(A.tpOffers(FT, ftBook({ tp: [[2000, 7, 0.265, T0, T0, null]], min_t: 3000 }), ctx).best.V0, 36, 1e-9, "au plus 1,2 × l'annonce tradable la moins chère");
+  assert.strictEqual(A.tpOffers(FT, ftBook({ tp: [[2000, 7, 0.265, T0, T0, null]], sale_p10_p50_p90_7d: [2000, 2900, 4100] }), ctx), null,
+    "valeur 1,38 × la médiane brute : skin à deux niveaux de prix, pas d'offre");
+  const cheap = [[2500, 7, 0.265, T0, T0, null]];
+  assert.ok(A.tpOffers(FT, ftBook({ tp: cheap }), ctx).learned);
+  for (const [o, why] of [[{ g: undefined }, "ancien carnet (sans groupe)"], [{ sales_t_x: [sale(40, 5, 0.265)] }, "1 seule vente"]]) {
+    const r = A.tpOffers(FT, ftBook(Object.assign({ tp: cheap }, o)), ctx);
+    assert.ok(r && !r.learned && r.best.resale === FT.xf, why + " : ancien calcul");
+  }
+});
+
+test("trade-protect revendu tout de suite : prix d'une vente encore protégée, sous les autres offres", () => {
+  for (let g = 0; g < 8; g++) for (let d = 0; d < 8; d += 0.25)
+    assert.ok(A.tpNow(g, d + 0.25) <= A.tpNow(g, d) + 1e-12 && A.tpNow(g, d) <= 1, "décroissant avec les jours restants");
+  near(A.tpNow(1, 0.5), 0.948, 1e-12); near(A.tpNow(1, 7.5), 0.803, 1e-12); near(A.tpNow(1, 1), (0.948 + 0.923) / 2, 1e-12);
+  const ctx = { z: 1, maxDays: 8, minEur: 0.3, minPct: 4, sell: "now", ageDays: 0, hc: 168, nowMs: T0 };
+  const alone = A.tpOffers(FT, ftBook({ tp: [[2500, 5, 0.265, T0, T0, null]] }), ctx).best;
+  near(alone.resale, A.floorCents(40 * A.tpNow(1, 5) * Math.exp(-0.03 - 0.15 / Math.sqrt(12))), 1e-9);
+  const two = A.tpOffers(FT, ftBook({ tp: [[2500, 5, 0.265, T0, T0, null], [3100, 5, 0.265, T0, T0, null]] }), ctx).best;
+  near(two.resale, 30.99, 1e-9, "1 centime sous l'autre offre protégée");
 });
 
 console.log(n + " tests OK");

@@ -1977,7 +1977,7 @@ function loadBook() {
   BOOK_LOADING = true;
   fetch("book.json", { cache: "no-store" })
     .then(r => { if (!r.ok) throw new Error("book.json : HTTP " + r.status); return r.json(); })
-    .then(b => { BOOK = b; BOOK_ERR = null; BOOK_CLOCK = AnnoncesCore.buildClock(b.hour_profile_utc, Date.now()); LOT_CACHE.clear(); })
+    .then(b => { BOOK = b; BOOK_ERR = null; AnnoncesCore.setLearned(b.app); BOOK_CLOCK = AnnoncesCore.buildClock(b.hour_profile_utc, Date.now()); LOT_CACHE.clear(); })
     .catch(e => { BOOK_ERR = e.message; })
     .finally(() => { BOOK_LOADING = false; render(); });
 }
