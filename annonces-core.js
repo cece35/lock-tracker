@@ -969,7 +969,7 @@ function durTxt(ms) {
   const m = Math.max(0, Math.round(ms / 60000));
   if (m < 90) return m + " min";
   const h = m / 60;
-  return h < 48 ? (h < 10 ? h.toFixed(1) : Math.round(h)) + " h" : Math.floor(Math.round(h) / 24) + " j " + Math.round(h) % 24 + " h";
+  return h < 48 ? (h < 10 ? h.toFixed(1).replace(".", ",") : Math.round(h)) + " h" : Math.floor(Math.round(h) / 24) + " j " + Math.round(h) % 24 + " h";
 }
 // Heure d'une annonce : « 14:32 » aujourd'hui, « hier 23:10 », sinon « 24/11 09:10 » (heure locale du navigateur).
 function fmtWhen(ms, nowMs) {
