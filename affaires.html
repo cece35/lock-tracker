@@ -466,9 +466,22 @@
       return fetchJson("skins.json");
     }
   }
+  // book-offres.json : le carnet réduit par book.py aux skins qui peuvent donner une offre, tradable ou sous protection, avec
+  // n'importe quel réglage (rechargé toutes les 3 min, book.json entier faisait plus de 100 Mo par heure). Le carnet entier
+  // sert pour une recherche ou « montrer aussi les skins sans marge », et quand le fichier léger manque ou n'est plus à jour.
+  const needFull = () => S.showAll || !!S.search.trim() || S.minEur < 0 || S.minPct < 0 || S.z < 0;
+  let LOAD_T = 0, LIGHT_OFF = 0;                   // pas de nouvel essai du fichier léger avant cette heure
+  async function fetchBook() {
+    if (!needFull() && Date.now() >= LIGHT_OFF) {
+      const r = await ask("book-offres.json");
+      if (r.ok && r.d && r.d.light && r.d.items && Date.now() - r.d.generated < 6 * 60e3) return r.d;
+      LIGHT_OFF = Date.now() + 10 * 60e3;
+    }
+    return fetchJson("book.json");
+  }
   async function load() {
     if (loading) return;
-    loading = true;
+    loading = true; LOAD_T = Date.now();
     renderStatus();
     try {
       const needCat = !CAT || Date.now() - CAT_T > 10 * 60e3;
@@ -482,7 +495,7 @@
           MINE = m;
         }, () => {})
       ];
-      const [cat, book] = await Promise.all([needCat ? loadCatalog() : null, fetchJson("book.json")]);
+      const [cat, book] = await Promise.all([needCat ? loadCatalog() : null, fetchBook()]);
       await Promise.all(side);
       if (cat) {
         CAT = cat; CAT_T = Date.now(); BY_NAME = new Map(cat.map(it => [it.n, it]));
@@ -503,6 +516,7 @@
     } finally {
       loading = false;
       if (!BOOK || !CAT) render(); else renderStatus();
+      if (!dataErr && BOOK && BOOK.light && needFull()) load();      // recherche commencée pendant le chargement
     }
   }
 
@@ -716,6 +730,7 @@
     PLAN = planOf(LISTS.offres);
     PICKED = new Set(PLAN ? PLAN.pick.map(r => r.key) : []);
     render();
+    if (BOOK.light && needFull()) load();      // affiché tout de suite avec les offres, complété dès que le carnet entier est là
   }
   let recomputeTimer = null;
   function recomputeSoon() { clearTimeout(recomputeTimer); recomputeTimer = setTimeout(recompute, 220); }
@@ -1343,6 +1358,7 @@
       t = rows.length + " pattern(s) sur " + PAT.rule.keep_days + " jours, dont " + n + " peut-être encore en vente"
         + (Date.now() - PAT.generated > 10 * 60e3 ? " · ⚠ pas mis à jour depuis " + hhmm(PAT.generated) : "");
     }
+    if (BOOK && BOOK.light && needFull() && S.tab !== "pat" && !dataErr) t += " · chargement de tous les skins…";
     $("count").textContent = t;
     $("nOffres").textContent = BOOK ? String(LISTS.offres.filter(r => !r.weak).length) : "";
     $("nTp").textContent = BOOK ? String(LISTS.tp.length) : "";
@@ -1547,8 +1563,8 @@
   syncControls();
   render();
   load().then(restorePlace);
-  // Carnet rechargé toutes les 3 min quand la page est visible, et au retour sur l'onglet s'il a plus de 3 min.
-  setInterval(() => { if (document.visibilityState === "visible") load(); }, 3 * 60e3);
+  // Carnet rechargé quand le dernier chargement a 3 min (relevé de prix compris, voir checkPhoto) et que la page est visible, et au retour sur l'onglet s'il a plus de 3 min.
+  setInterval(() => { if (document.visibilityState === "visible" && Date.now() - LOAD_T > 175e3) load(); }, 15e3);
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "visible" && BOOK && Date.now() - BOOK.generated > 3 * 60e3) load();
   });
