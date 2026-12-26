@@ -1575,9 +1575,6 @@
     try { history.replaceState(null, "", S.tab === "offres" ? location.pathname : "#" + (S.tab === "pat" ? "patterns" : "tp")); } catch (e) {}
     render();
   });
-  document.querySelectorAll("#tabs button").forEach(x => { if (x.id !== "tabAlertes") x.addEventListener("click", () => showAlertes(false)); });
-  $("tabAlertes").onclick = () => showAlertes(true);
-  setInterval(() => { if (alertesOn() && document.visibilityState === "visible" && Date.now() - AL_T > 58e3) loadAlertes(); }, 5e3);
   $("sortSel").onchange = e => { S[SORT_KEY[S.tab]] = e.target.value; changed(); };
   $("search").oninput = e => { S.search = e.target.value; $("searchClear").classList.toggle("show", !!S.search); changed(true); };
   $("searchClear").onclick = () => { S.search = ""; syncControls(); changed(); };
@@ -1667,6 +1664,9 @@
 
   syncControls();
   render();
+  document.querySelectorAll("#tabs button").forEach(x => { if (x.id !== "tabAlertes") x.addEventListener("click", () => showAlertes(false)); });
+  $("tabAlertes").onclick = () => showAlertes(true);
+  setInterval(() => { if (alertesOn() && document.visibilityState === "visible" && Date.now() - AL_T > 58e3) loadAlertes(); }, 5e3);
   if (location.hash === "#alertes") showAlertes(true);
   load().then(restorePlace).then(renderAlertes);      // images et liens des skins, une fois le catalogue là
   // Carnet rechargé quand le dernier chargement a 3 min (relevé de prix compris, voir checkPhoto) et que la page est visible, et au retour sur l'onglet s'il a plus de 3 min.
