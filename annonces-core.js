@@ -928,12 +928,14 @@ function tpOffers(it, b, ctx) {
   return { sigma: sg, offers, best, prob: it.xp || 0 };
 }
 
-// État du flux à partir de book.json.
+// État du flux à partir de book.json. Le relevé des prix (rest_t0, toutes les 5 min) est le seul à voir les annonces absentes
+// du flux et les changements de prix : au-delà de 20 min, des prix affichés peuvent être faux même si le flux est vivant.
 function feedProblem(book, nowMs) {
   if (!book) return null;
   if (book.feed_down_since) return { since: book.feed_down_since, what: "Flux interrompu" };
   if (book.feed_last_event && nowMs - book.feed_last_event > 15 * 60e3) return { since: book.feed_last_event, what: "Aucun événement du flux" };
-  if (book.generated && nowMs - book.generated > 10 * 60e3) return { since: book.generated, what: "Carnet pas mis à jour" };
+  if (book.generated && nowMs - book.generated > 6 * 60e3) return { since: book.generated, what: "Annonces pas mises à jour" };
+  if (book.rest_t0 && nowMs - book.rest_t0 > 20 * 60e3) return { since: book.rest_t0, what: "Prix pas relevés" };
   return null;
 }
 

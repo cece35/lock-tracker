@@ -359,7 +359,9 @@ test("bandeau : flux coupé, silencieux ou carnet en retard", () => {
   assert.strictEqual(A.feedProblem({ feed_down_since: null, feed_last_event: now - 60e3, generated: now - 60e3 }, now), null);
   assert.strictEqual(A.feedProblem({ feed_down_since: now - 5 * 60e3, feed_last_event: now - 5 * 60e3, generated: now }, now).what, "Flux interrompu");
   assert.strictEqual(A.feedProblem({ feed_down_since: null, feed_last_event: now - 20 * 60e3, generated: now }, now).what, "Aucun événement du flux");
-  assert.strictEqual(A.feedProblem({ feed_down_since: null, feed_last_event: now, generated: now - 11 * 60e3 }, now).what, "Carnet pas mis à jour");
+  assert.strictEqual(A.feedProblem({ feed_down_since: null, feed_last_event: now, generated: now - 7 * 60e3 }, now).what, "Annonces pas mises à jour");
+  assert.strictEqual(A.feedProblem({ feed_down_since: null, feed_last_event: now, generated: now - 5 * 60e3, rest_t0: now - 19 * 60e3 }, now), null);
+  assert.strictEqual(A.feedProblem({ feed_down_since: null, feed_last_event: now, generated: now, rest_t0: now - 21 * 60e3 }, now).what, "Prix pas relevés");
 });
 
 test("items à pattern : charms, Case Hardened, Heat Treated, Fade (pas Marble Fade, Doppler…)", () => {

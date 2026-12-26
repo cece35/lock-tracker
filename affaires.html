@@ -34,6 +34,7 @@
   h1 { font-size:20px; font-weight:600; margin:0; }
   .status { color:var(--muted); font-size:11.5px; }
   .status button { font:inherit; color:var(--muted); background:none; border:1px solid var(--border); border-radius:12px; padding:2px 9px; margin-left:6px; cursor:pointer; }
+  .status button.retry { color:#12100b; background:var(--accent); border-color:var(--accent); font-weight:600; }
   .status button:hover { color:var(--accent); border-color:var(--accent-dim); }
   .status .photo-diff { color:var(--accent); }
   .next-photo { display:inline-flex; align-items:center; gap:6px; margin-top:6px; font-size:12px; color:var(--text);
@@ -422,11 +423,25 @@
 
   // ---------------------------------------------------------------- données
   let CAT = null, CAT_T = 0, BY_NAME = new Map(), BOOK = null, CLOCK = null, CLOCK_T = 0, PAT = null, PAT_ERR = null;
-  let MINE = new Map(), loading = false, dataErr = null, SOLDE = null, ACC = null, ACC_T = 0, BAL = null, LIMIT = null;
+  let MINE = new Map(), loading = false, dataErr = null, SOLDE = null, SOLDE_OK = false, ACC = null, ACC_T = 0, BAL = null, LIMIT = null;
+  // Une demande sans réponse est abandonnée après 45 s : sinon elle bloquait tous les rechargements suivants.
+  const WAIT_MS = 45e3;
+  async function ask(url, opts) {
+    const c = new AbortController(), timer = setTimeout(() => c.abort(), WAIT_MS);
+    try {
+      const r = await fetch(url, Object.assign({ cache: "no-store", signal: c.signal }, opts));
+      return { ok: r.ok, status: r.status, d: await r.json().catch(e => { if (c.signal.aborted || e.name === "TypeError") throw e; return null; }) };
+    } catch (e) {
+      throw new Error(c.signal.aborted ? "pas de réponse en " + WAIT_MS / 1e3 + " s" : e.name === "TypeError" ? "pas de connexion au site" : e.message);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
   async function fetchJson(url) {
-    const r = await fetch(url, { cache: "no-store" });
-    if (!r.ok) throw new Error(url + " : HTTP " + r.status);
-    return r.json();
+    const r = await ask(url);
+    if (!r.ok) throw new Error("erreur " + r.status + " du site");
+    if (r.d === null) throw new Error("réponse illisible");
+    return r.d;
   }
   // Catalogue des prix : skins-lite.json (colonnes f, lignes rows), sinon skins.json complet.
   async function loadCatalog() {
@@ -441,11 +456,12 @@
   async function load() {
     if (loading) return;
     loading = true;
+    renderStatus();
     try {
       const needCat = !CAT || Date.now() - CAT_T > 10 * 60e3;
       const side = [
         fetchJson("patterns.json").then(d => { PAT = d; PAT_ERR = null; }, e => { PAT_ERR = e.message; }),
-        fetchJson("../api/solde").then(d => { SOLDE = d && typeof d.eur === "number" ? d : null; }, () => {}),
+        fetchJson("../api/solde").then(d => { SOLDE = d && typeof d.eur === "number" ? d : null; SOLDE_OK = true; }, () => {}),
         Date.now() - ACC_T > 4 * 60e3 ? fetchJson("account-stats.json").then(d => { ACC = d; ACC_T = Date.now(); }, () => {}) : null,
         fetchJson("mes-annonces.json").then(d => {
           const m = new Map();
@@ -471,10 +487,9 @@
       recompute();
     } catch (e) {
       dataErr = e.message;
-      renderStatus();
     } finally {
       loading = false;
-      renderStatus();
+      if (!BOOK || !CAT) render(); else renderStatus();
     }
   }
 
@@ -511,10 +526,9 @@
   const budgetOf = () => LIMIT ? LIMIT.eur : BAL ? BAL.eur : null;
   async function saveSolde(body) {
     try {
-      const r = await fetch("../api/solde", { method: "POST", cache: "no-store", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
-      const d = await r.json();
-      if (!r.ok) throw new Error(d && d.error ? d.error : "HTTP " + r.status);
-      SOLDE = d;
+      const r = await ask("../api/solde", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+      if (!r.ok || !r.d) throw new Error(r.d && r.d.error ? r.d.error : "erreur " + r.status + " du site");
+      SOLDE = r.d; SOLDE_OK = true;
     } catch (e) { window.alert("Pas enregistré : " + e.message); }
     syncControls();
     recompute();
@@ -523,7 +537,9 @@
     const cur = BAL ? BAL.eur : "";
     const v = window.prompt("Ton solde Revolut actuel, en euros :", cur === "" ? "" : String(cur).replace(".", ","));
     if (v === null) return;
-    const val = Number(String(v).replace(/\s/g, "").replace("€", "").replace(",", "."));
+    const typed = String(v).replace(/\s/g, "").replace("€", "").replace(",", ".");
+    if (!typed) { window.alert("Réponse vide : ton solde n'a pas changé."); return; }      // Number("") vaut 0
+    const val = Number(typed);
     if (!(val >= 0)) { window.alert("Montant illisible : " + v); return; }
     await saveSolde({ eur: val });      // efface aussi un budget saisi
   }
@@ -705,9 +721,8 @@
     renderList();
     let v;
     try {
-      const r = await fetch("../api/verifier", { method: "POST", cache: "no-store", headers: { "Content-Type": "application/json" }, body: JSON.stringify(vf.req) });
-      const d = await r.json().catch(() => null);
-      if (!r.ok || !d || !Array.isArray(d.units) || d.units.length !== vf.req.units.length) throw new Error(d && d.error ? d.error : "HTTP " + r.status);
+      const r = await ask("../api/verifier", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(vf.req) }), d = r.d;
+      if (!r.ok || !d || !Array.isArray(d.units) || d.units.length !== vf.req.units.length) throw new Error(d && d.error ? d.error : "erreur " + r.status + " du site");
       v = { sig: vf.sig, res: d };
     } catch (e) {
       v = { sig: vf.sig, err: "vérification impossible : " + e.message };
@@ -738,10 +753,12 @@
   function renderStatus() {
     const st = $("status");
     st.innerHTML = "";
-    if (dataErr) { st.append("Impossible de charger les données : " + dataErr + " "); }
-    else if (!BOOK) { st.append("Chargement des annonces et des prix…"); return; }
-    else {
-      const now = Date.now();
+    const now = Date.now(), ready = BOOK && CAT, banner = $("banner");
+    let alert = "";
+    if (!ready) {
+      if (!dataErr || loading) { st.append("Chargement des annonces et des prix…"); banner.classList.add("hidden"); return; }
+      alert = "Les annonces n'ont pas pu être chargées : " + dataErr + ".";
+    } else {
       st.append("Carnet de " + hhmm(BOOK.generated) + " · flux il y a " + Math.max(0, Math.round((now - BOOK.feed_last_event) / 60000))
         + " min · photo API " + hhmm(BOOK.rest_t0));
       if (PHOTO_DIFF && PHOTO_DIFF.t === BOOK.rest_t0 && (PHOTO_DIFF.gone || PHOTO_DIFF.moved || PHOTO_DIFF.added)) {
@@ -751,12 +768,15 @@
         if (d.added) parts.push(d.added + " nouvelle" + (d.added > 1 ? "s" : ""));
         st.appendChild(el("span", "photo-diff", " · photo de " + hhmm(d.t) + " : " + parts.join(", ")));
       }
-      const prob = feedProblem(BOOK, now), banner = $("banner");
-      banner.classList.toggle("hidden", !prob);
-      if (prob) banner.textContent = "⚠ " + prob.what + " depuis " + hhmm(prob.since)
-        + " : le carnet n'est plus à jour, des annonces affichées ont pu être vendues entre-temps (vérifie sur Skinport avant d'acheter).";
+      // Au retour sur la page, le rechargement est déjà en route : pas d'alerte tant qu'il n'a pas échoué.
+      const prob = feedProblem(BOOK, now), sold = " Des annonces affichées ont pu être vendues ou changer de prix : vérifie sur Skinport avant d'acheter.";
+      if (dataErr) alert = "Mise à jour impossible (" + dataErr + ") : les annonces affichées datent de " + hhmm(BOOK.generated) + ", il y a " + durTxt(now - BOOK.generated) + "." + sold;
+      else if (prob && !loading) alert = prob.what + " depuis " + hhmm(prob.since) + " (il y a " + durTxt(now - prob.since) + ")." + sold;
+      else if (prob) alert = banner.classList.contains("hidden") ? "" : banner.textContent.slice(2);
     }
-    const b = el("button", "", loading ? "…" : "↻ actualiser");
+    banner.classList.toggle("hidden", !alert);
+    if (alert) banner.textContent = "⚠ " + alert;
+    const b = el("button", dataErr ? "retry" : "", loading ? "…" : dataErr ? "↻ Réessayer" : "↻ actualiser");
     b.type = "button"; b.onclick = () => load();
     st.appendChild(b);
   }
@@ -1186,7 +1206,7 @@
   }
   function renderPlan() {
     const box = $("plan");
-    if (S.tab !== "offres") { box.classList.add("hidden"); return; }
+    if (S.tab !== "offres" || ((!BOOK || !CAT) && dataErr)) { box.classList.add("hidden"); return; }
     box.classList.remove("hidden");
     box.innerHTML = "";
     if (!PLAN) {
@@ -1199,6 +1219,11 @@
         return;
       }
       head.appendChild(el("span", "plan-title", "Ton solde Revolut"));
+      if (!BOOK || !CAT || !SOLDE_OK) {      // rien de chargé : ne pas dire « pas encore connu »
+        head.appendChild(el("span", "plan-kpis", BOOK && CAT ? "indisponible pour l'instant" : "…"));
+        box.appendChild(head);
+        return;
+      }
       head.appendChild(el("span", "plan-kpis", "pas encore connu : donne-le une fois, la page le tient ensuite à jour"));
       head.appendChild(soldeBtn("Indiquer mon solde"));
       box.appendChild(head);
@@ -1272,7 +1297,16 @@
     const list = $("list");
     list.innerHTML = "";
     const rows = LISTS[S.tab] || [];
-    if (!BOOK || !CAT) { list.appendChild(el("div", "loading", dataErr ? "Données indisponibles." : "Chargement…")); return; }
+    if (!BOOK || !CAT) {
+      const d = el("div", "loading", dataErr && !loading ? "Données indisponibles." : "Chargement…");
+      if (dataErr && !loading) {
+        const b = el("button", "btn small primary", "↻ Réessayer");
+        b.type = "button"; b.onclick = () => { load(); render(); };
+        const row = el("div"); row.style.marginTop = "10px"; row.appendChild(b); d.appendChild(row);
+      }
+      list.appendChild(d);
+      return;
+    }
     if (!rows.length) list.appendChild(emptyState());
     const mk = S.tab === "offres" ? offerCard : S.tab === "tp" ? tpCard : patCard;
     for (const r of rows.slice(0, shown)) list.appendChild(mk(r));
@@ -1283,7 +1317,9 @@
   function renderCount() {
     const rows = LISTS[S.tab] || [];
     let t = "";
-    if (S.tab === "offres") {
+    if (!BOOK || !CAT) {
+      t = dataErr ? "" : "…";
+    } else if (S.tab === "offres") {
       const good = rows.filter(r => !r.weak).length;
       t = good + " offre" + (good > 1 ? "s" : "") + " rentable" + (good > 1 ? "s" : "") + " revendue" + (good > 1 ? "s" : "") + " en " + hz(S.horizon)
         + (rows.length > good ? " · " + (rows.length - good) + " sans marge" : "");
@@ -1304,7 +1340,7 @@
     const c = [];
     const add = (label, value, key) => c.push([label, value, key]);
     if (S.tab === "offres") {
-      add("budget", LIMIT ? eur(LIMIT.eur) + " (saisi)" : BAL ? "solde " + eur(BAL.eur) : "solde inconnu", "budget");
+      add("budget", LIMIT ? eur(LIMIT.eur) + " (saisi)" : BAL ? "solde " + eur(BAL.eur) : !BOOK || !CAT ? "…" : "solde inconnu", "budget");
       add("gain ≥", eur(S.minEur || 0), "minEur");
       add("marge ≥", num(S.minPct || 0) + " %", "minPct");
       add("revendu en", hz(S.horizon), "horizon");
@@ -1471,6 +1507,7 @@
     box.appendChild(bar);
   }
   setInterval(tickPhoto, 1000);
+  setInterval(renderStatus, 30e3);      // âge des données, même quand une demande reste sans réponse
 
   syncControls();
   render();
