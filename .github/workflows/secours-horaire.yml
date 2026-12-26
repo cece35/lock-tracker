@@ -1,0 +1,15 @@
+name: secours-horaire
+
+# Filet de sécurité UNIQUEMENT (si cron-job.org tombe) : lance push-skingap.yml une fois par heure. GitHub ne garantit pas les
+# "schedule" (exécutions retardées de 10-60 min ou abandonnées : 13 en 3 jours pour un cron "toutes les 5 min"), et désactive
+# celui-ci après 60 jours sans activité sur le dépôt : le déclencheur principal, dans l'autre fichier, n'est pas touché.
+on:
+  schedule:
+    - cron: "17 * * * *"
+
+# Ni "concurrency" ni "timeout-minutes" ici : ils sont dans push-skingap.yml. Le même groupe aux deux endroits se bloquerait
+# lui-même (« deadlock »).
+jobs:
+  secours:
+    uses: ./.github/workflows/push-skingap.yml
+    secrets: inherit   # les secrets du dépôt, sous les mêmes noms

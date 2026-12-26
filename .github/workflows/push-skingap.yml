@@ -4,16 +4,12 @@ on:
   # Déclencheur PRINCIPAL : appel API "workflow_dispatch" envoyé toutes les 5 min par
   # cron-job.org (POST https://api.github.com/repos/cece35/lock-tracker/actions/workflows/push-skingap.yml/dispatches
   # avec body {"ref":"main"} et un token GitHub fine-grained "Actions: read & write" sur ce repo).
-  # C'est la seule méthode fiable : voir plus bas pourquoi le "schedule" ne suffit pas.
+  # C'est la seule méthode fiable : voir secours-horaire.yml pourquoi le "schedule" ne suffit pas.
   workflow_dispatch:
 
-  # Filet de sécurité UNIQUEMENT (si cron-job.org tombe). GitHub ne garantit pas les
-  # "schedule" : en charge, les exécutions sont retardées de 10-60 min ou purement
-  # abandonnées — constaté sur ce repo : 13 exécutions en 3 jours pour un cron "toutes les
-  # 5 min" (au lieu de ~860). Inutile donc de le remettre à 5 min : une fois par heure suffit
-  # pour un fallback, et évite de doubler les appels à l'API Skinport.
-  schedule:
-    - cron: "17 * * * *"
+  # Appelé aussi une fois par heure par secours-horaire.yml (si cron-job.org tombe). Pas de "schedule" ICI : GitHub désactive
+  # un fichier à "schedule" d'un dépôt public après 60 jours sans activité, et le déclencheur principal s'arrêterait avec.
+  workflow_call:
 
 # Jamais deux générations en parallèle (dispatch cron-job.org + fallback, ou relance manuelle) :
 # l'API Skinport limite /v1/items + /v1/sales/history à 8 requêtes / 5 min, et chaque requête
