@@ -121,6 +121,9 @@
   .plan-toggle { color:var(--accent); font-size:11.5px; }
 
   .count { color:var(--muted); font-size:12px; margin:4px 0 10px; }
+  .idle { display:block; width:100%; text-align:left; font:inherit; font-size:12.5px; color:var(--text); background:var(--surface); border:1px solid var(--border);
+    border-left:3px solid var(--accent); border-radius:6px; padding:10px 12px; margin:0 0 10px; cursor:pointer; }
+  .idle:hover { border-color:var(--accent); }
   .old-toggle { grid-column:1 / -1; text-align:left; }
 
   /* Cartes */
@@ -266,6 +269,7 @@
   </div>
 
   <section class="plan hidden" id="plan"></section>
+  <button type="button" class="idle hidden" id="idle"></button>
   <div class="count" id="count"></div>
   <div class="cards" id="list"><div class="loading">Chargement…</div></div>
   <button type="button" class="btn hidden" id="more">Afficher plus</button>
@@ -369,7 +373,7 @@
   const FKEYS = { all: ["priceMin", "priceMax", "type", "cat"],
     offres: ["minEur", "minPct", "horizon", "minLam", "unknown", "onlyNew", "showAll"],
     tp: ["minEur", "minPct", "z", "tpProb", "maxDays", "tpSell"], pat: ["patFam", "patSt", "patLock"] };
-  const PAGE = 40, MIN_DAYS = 0.25, NEW_MS = 60 * 60e3, FRESH_MS = 2 * 3600e3, ODD_PRICE = 0.5, ODD_ROI = 0.6, FLOOR_MOVES_MS = 3 * 3600e3;
+  const PAGE = 40, MIN_DAYS = 0.25, NEW_MS = 60 * 60e3, FRESH_MS = 2 * 3600e3, IDLE_EUR = 50, ODD_PRICE = 0.5, ODD_ROI = 0.6, FLOOR_MOVES_MS = 3 * 3600e3;
   let S = Object.assign({}, DEFAULTS);
   try {
     const raw = localStorage.getItem(KEY), v1 = raw ? null : JSON.parse(localStorage.getItem(KEY_V1) || "null");
@@ -1314,6 +1318,13 @@
     $("more").textContent = "Afficher plus (" + (total - shown) + ")";
   }
 
+  // Argent qui dort : solde connu et offres sous protection qu'il permet d'acheter (LISTS.tp) ; ouvre l'onglet.
+  function renderIdle() {
+    const n = S.tab === "offres" && BAL && BAL.eur > IDLE_EUR ? LISTS.tp.filter(r => r.t.best.p <= BAL.eur).length : 0, b = $("idle");
+    b.classList.toggle("hidden", !n);
+    if (n) b.textContent = eur(BAL.eur) + " ne travaillent pas : " + n + " offre" + (n > 1 ? "s" : "") + " sous protection à regarder →";
+  }
+
   function renderCount() {
     const rows = LISTS[S.tab] || [];
     let t = "";
@@ -1386,6 +1397,7 @@
     $("filtersBtn").textContent = "⚙ Filtres" + (n ? " (" + n + ")" : "");
     renderChips();
     renderPlan();
+    renderIdle();
     renderCount();
     renderList();
   }
@@ -1442,6 +1454,7 @@
     try { history.replaceState(null, "", S.tab === "offres" ? location.pathname : "#" + (S.tab === "pat" ? "patterns" : "tp")); } catch (e) {}
     render();
   });
+  $("idle").onclick = () => document.querySelector('#tabs button[data-t="tp"]').click();
   $("sortSel").onchange = e => { S[SORT_KEY[S.tab]] = e.target.value; changed(); };
   $("search").oninput = e => { S.search = e.target.value; $("searchClear").classList.toggle("show", !!S.search); changed(true); };
   $("searchClear").onclick = () => { S.search = ""; syncControls(); changed(); };
