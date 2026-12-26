@@ -1522,9 +1522,31 @@
   setInterval(tickPhoto, 1000);
   setInterval(renderStatus, 30e3);      // âge des données, même quand une demande reste sans réponse
 
+  // Retour depuis une fiche : le navigateur reprend d'habitude la page telle quelle (TradeLockServer.java permet de la garder).
+  // Sinon elle est refaite : on remet la même hauteur, le même nombre de cartes et les mêmes détails dépliés.
+  const BACK_KEY = "skingap_affaires_retour", BACK_MS = 30 * 60e3;
+  let BACK = null;
+  try {
+    const nav = performance.getEntriesByType("navigation")[0], b = JSON.parse(sessionStorage.getItem(BACK_KEY) || "null");
+    if (nav && nav.type === "back_forward" && b && b.tab === S.tab && Date.now() - b.t < BACK_MS) BACK = b;
+  } catch (e) {}
+  window.addEventListener("pagehide", () => {
+    try { sessionStorage.setItem(BACK_KEY, JSON.stringify({ t: Date.now(), tab: S.tab, y: window.scrollY, shown, open: [...EXPANDED] })); } catch (e) {}
+  });
+  window.addEventListener("pageshow", e => { if (e.persisted && (dataErr || (BOOK && Date.now() - BOOK.generated > 3 * 60e3))) load(); });
+  function restorePlace() {
+    if (!BACK || !BOOK || !CAT) return;
+    const b = BACK;
+    BACK = null;
+    shown = Math.max(PAGE, b.shown || 0);
+    for (const k of b.open || []) EXPANDED.add(k);
+    renderList();
+    if (window.scrollY < 50) window.scrollTo(0, b.y);      // sauf si tu as déjà fait défiler
+  }
+
   syncControls();
   render();
-  load();
+  load().then(restorePlace);
   // Carnet rechargé toutes les 3 min quand la page est visible, et au retour sur l'onglet s'il a plus de 3 min.
   setInterval(() => { if (document.visibilityState === "visible") load(); }, 3 * 60e3);
   document.addEventListener("visibilitychange", () => {
