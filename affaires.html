@@ -192,6 +192,19 @@
     .plan-row { grid-template-columns:minmax(0, 1fr) auto; }
     .plan-row .m.hide-m { display:none; }
   }
+  /* Au doigt : 40 px au moins ; rien ne change à la souris. */
+  @media (pointer: coarse) {
+    .status button.retry, .tabs button, .btn, .btn.small, .seg button, input[type=text], input[type=search], input[type=number], select { min-height:40px; }
+    .status button.retry { border-radius:20px; padding:2px 14px; }
+    /* petits à l'écran, zone étendue autour (toutes les puces ouvrent le même panneau) */
+    .chip, .status button { position:relative; }
+    .chip::after, .status button::after { content:""; position:absolute; left:0; right:0; top:50%; height:40px; transform:translateY(-50%); }
+    .search .clear { padding:11px 14px; right:0; } .search input { padding-right:42px; }
+    .c-name, .plan-row a, footer a { padding:12px 0; }
+    .plan-row a { margin:-12px 0; }
+    .f.check { min-height:40px; } .f.check input { width:22px; height:22px; }
+    .help summary { padding:12px 0; } footer a { padding:14px 0; }
+  }
   @media (max-width: 380px) { .c-stats { grid-template-columns:minmax(0, 1fr) minmax(0, 1fr); } }
 </style>
 </head>
