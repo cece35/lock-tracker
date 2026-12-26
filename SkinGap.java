@@ -147,13 +147,41 @@ public class SkinGap {
     // qui interrogent aussi Skinport -> des 429 "gratuits" possibles sans la clé.
     static String AUTH_HEADER = null;
 
+    // Délai maximal d'un appel, réponse complète comprise (HttpRequest.timeout s'arrête aux en-têtes : une réponse
+    // interrompue en route pendait jusqu'à la limite de 5 min du job, et rien n'était publié).
+    static final int API_TIMEOUT_S = 60, OTHER_TIMEOUT_S = 20;
+
+    static <T> HttpResponse<T> send(HttpClient client, HttpRequest request, HttpResponse.BodyHandler<T> handler, int seconds) throws Exception {
+        java.util.concurrent.CompletableFuture<HttpResponse<T>> f = client.sendAsync(request, handler);
+        try {
+            return f.get(seconds, java.util.concurrent.TimeUnit.SECONDS);
+        } catch (java.util.concurrent.TimeoutException e) {
+            f.cancel(true);
+            throw new RuntimeException("pas de réponse complète en " + seconds + " s pour " + request.uri().getPath());
+        } catch (java.util.concurrent.ExecutionException e) {
+            throw e.getCause() instanceof Exception ? (Exception) e.getCause() : e;
+        }
+    }
+
+    // Une liste vide ou trop petite est refusée : publiée, elle viderait le site et ferait oublier au carnet du VM presque
+    // toutes les annonces qu'il connaît. Du 19/11 au 25/12/2026 : ~38 000 lignes par liste, dont ~24 500 avec un prix.
+    static final int MIN_LIGNES = 20_000, MIN_PRIX = 15_000;
+
+    static void checkList(String name, List<Object> list, String priceKey) {
+        long priced = priceKey == null ? MIN_PRIX : list.stream().filter(o -> o instanceof Map && ((Map<?, ?>) o).get(priceKey) != null).count();
+        if (list.size() < MIN_LIGNES || priced < MIN_PRIX) {
+            throw new RuntimeException("Réponse de Skinport refusée (" + name + ") : " + list.size() + " lignes"
+                    + (priceKey == null ? "" : ", " + priced + " avec un prix") + ". Rien n'est publié, l'ancienne version reste en place.");
+        }
+    }
+
     static String fetchUrl(HttpClient client, String url) throws Exception {
         HttpRequest.Builder rb = HttpRequest.newBuilder()
                 .uri(URI.create(url))
                 .header("Accept-Encoding", "br")
                 .GET();
         if (AUTH_HEADER != null) rb.header("Authorization", AUTH_HEADER);
-        HttpResponse<byte[]> response = client.send(rb.build(), HttpResponse.BodyHandlers.ofByteArray());
+        HttpResponse<byte[]> response = send(client, rb.build(), HttpResponse.BodyHandlers.ofByteArray(), API_TIMEOUT_S);
         if (response.statusCode() != 200) {
             // 429 : la doc précise que chaque requête envoyée pendant le blocage le prolonge
             // d'une fenêtre complète -> on échoue tout de suite, sans retry.
@@ -180,7 +208,7 @@ public class SkinGap {
                 .header("Authorization", authHeader)
                 .GET()
                 .build();
-        HttpResponse<byte[]> response = client.send(request, HttpResponse.BodyHandlers.ofByteArray());
+        HttpResponse<byte[]> response = send(client, request, HttpResponse.BodyHandlers.ofByteArray(), OTHER_TIMEOUT_S);
         if (response.statusCode() != 200) {
             throw new RuntimeException("Erreur HTTP " + response.statusCode() + " pour " + url
                     + " — vérifie SKINPORT_CLIENT_ID / SKINPORT_CLIENT_SECRET");
@@ -201,16 +229,21 @@ public class SkinGap {
     @SuppressWarnings("unchecked")
     static List<Map<String, Object>> fetchAllTransactions(HttpClient client, String authHeader) throws Exception {
         List<Map<String, Object>> all = new ArrayList<>();
+        Set<Object> seen = new HashSet<>();
         int page = 1;
         while (true) {
             String url = "https://api.skinport.com/v1/account/transactions?page=" + page
                     + "&limit=100&order=desc";
             Map<String, Object> resp = (Map<String, Object>) new JsonParser(fetchUrlAuth(client, url, authHeader)).parse();
             List<Object> data = (List<Object>) resp.get("data");
-            for (Object o : data) all.add((Map<String, Object>) o);
+            for (Object o : data) {      // une transaction arrivée entre deux pages décale la suite : la même revient, comptée une fois
+                Map<String, Object> tx = (Map<String, Object>) o;
+                if (tx.get("id") == null || seen.add(tx.get("id"))) all.add(tx);
+            }
             Map<String, Object> pagination = (Map<String, Object>) resp.get("pagination");
             int pages = asInt(pagination.get("pages"));
-            if (page >= pages || data.isEmpty()) break;
+            if (page < pages && data.isEmpty()) throw new RuntimeException("page " + page + " des transactions vide sur " + pages);
+            if (page >= pages) break;
             page++;
         }
         return all;
@@ -241,7 +274,7 @@ public class SkinGap {
                                          "https://api.skinport.com/v1/account/balance?currency=EUR" }) {
             try {
                 HttpRequest request = HttpRequest.newBuilder().uri(URI.create(url)).header("Authorization", authHeader).GET().build();
-                HttpResponse<String> r = client.send(request, HttpResponse.BodyHandlers.ofString());
+                HttpResponse<String> r = send(client, request, HttpResponse.BodyHandlers.ofString(), OTHER_TIMEOUT_S);
                 String body = r.body() == null ? "" : r.body();
                 String head = body.substring(0, Math.min(200, body.length())).replaceAll("\\s+", " ");
                 if (r.statusCode() != 200) {
@@ -465,7 +498,7 @@ public class SkinGap {
     // Skinport) — utilisé pour le catalogue d'images externe (raw.githubusercontent.com).
     static String fetchPlain(HttpClient client, String url) throws Exception {
         HttpRequest request = HttpRequest.newBuilder().uri(URI.create(url)).GET().build();
-        HttpResponse<String> response = client.send(request, HttpResponse.BodyHandlers.ofString());
+        HttpResponse<String> response = send(client, request, HttpResponse.BodyHandlers.ofString(), OTHER_TIMEOUT_S);
         if (response.statusCode() != 200) {
             throw new RuntimeException("Erreur HTTP " + response.statusCode() + " pour " + url);
         }
@@ -519,8 +552,9 @@ public class SkinGap {
             System.out.println("Images hors skins : cache du jour (" + out.size() + " entrées).");
             return out;
         }
-        int ok = 0;
+        int ok = 0, ko = 0;
         for (String f : IMAGES_EXTRA_FILES) {
+            if (ko >= 2) break;     // GitHub ne répond plus : ne pas y passer les 5 min du job
             try {
                 Object parsed = new JsonParser(fetchPlain(client,
                         "https://raw.githubusercontent.com/ByMykel/CSGO-API/main/public/api/en/" + f + ".json")).parse();
@@ -534,6 +568,7 @@ public class SkinGap {
                 }
                 ok++;
             } catch (Exception e) {
+                ko++;
                 System.err.println("Images " + f + " indisponibles : " + e.getMessage());
             }
         }
@@ -979,7 +1014,7 @@ public class SkinGap {
     public static void main(String[] args) throws Exception {
         String outPath = args.length > 0 ? args[0] : "skingap.html";
 
-        HttpClient client = HttpClient.newHttpClient();
+        HttpClient client = HttpClient.newBuilder().connectTimeout(java.time.Duration.ofSeconds(15)).build();
 
         String clientId = System.getenv("SKINPORT_CLIENT_ID");
         String clientSecret = System.getenv("SKINPORT_CLIENT_SECRET");
@@ -1001,6 +1036,14 @@ public class SkinGap {
         // inclus (Min et Min (TP) identiques sur tous les items, 19 % des items concernés).
         String jsonItemsTradable = fetchUrl(client, "https://api.skinport.com/v1/items?app_id=730&currency=EUR&tradable=true");
 
+        List<Object> salesList = (List<Object>) new JsonParser(jsonSales).parse();
+        List<Object> itemsAllList = (List<Object>) new JsonParser(jsonItemsAll).parse();
+        List<Object> itemsTradableList = (List<Object>) new JsonParser(jsonItemsTradable).parse();
+        // Contrôlées avant l'archive brute : le carnet du VM ne doit jamais recevoir une liste refusée.
+        checkList("historique des ventes", salesList, null);
+        checkList("toutes les annonces", itemsAllList, "min_price");
+        checkList("annonces sans trade-protect", itemsTradableList, "min_price");
+
         // Archive brute facultative des trois réponses (variable SKINGAP_RAW_DIR) : le workflow en
         // garde une copie par heure sur le VM pour recalibrer le modèle sur des semaines de données,
         // sans appel API en plus. Noms attendus par les outils d'analyse (t0.txt = début en secondes).
@@ -1017,10 +1060,6 @@ public class SkinGap {
                 System.out.println("Archive brute impossible (non bloquant) : " + e);
             }
         }
-
-        List<Object> salesList = (List<Object>) new JsonParser(jsonSales).parse();
-        List<Object> itemsAllList = (List<Object>) new JsonParser(jsonItemsAll).parse();
-        List<Object> itemsTradableList = (List<Object>) new JsonParser(jsonItemsTradable).parse();
 
         // Catalogue d'images (projet public ByMykel/CSGO-API, indexé par market_hash_name —
         // même format de nom que Skinport pour les skins d'armes). Échec non bloquant :
@@ -1283,15 +1322,21 @@ public class SkinGap {
 
         // Stats de compte Skinport (achats/ventes/bénéfice) — nécessite SKINPORT_CLIENT_ID et
         // SKINPORT_CLIENT_SECRET (Repository secrets du repo GitHub Actions). Non bloquant :
-        // si absents (ex. run local sans les secrets), on saute cette partie proprement.
+        // si absents (ex. run local sans les secrets), on saute cette partie proprement. En panne : le marché est
+        // publié quand même, et le VM garde son ancien account-stats.json (le workflow n'envoie que ce qui a été écrit).
         if (hasCredentials) {
             System.out.println("Récupération des transactions du compte Skinport...");
-            List<Map<String, Object>> transactions = fetchAllTransactions(client, AUTH_HEADER);
-            Map<String, Object> balance = fetchBalance(client, AUTH_HEADER);
-            String accountJson = buildAccountStatsJson(transactions, imageByName, balance);
-            Path accountOut = Path.of(outPath).resolveSibling("account-stats.json");
-            Files.writeString(accountOut, accountJson);
-            System.out.println("OK — " + transactions.size() + " transactions écrites dans " + accountOut);
+            try {
+                List<Map<String, Object>> transactions = fetchAllTransactions(client, AUTH_HEADER);
+                if (transactions.isEmpty()) throw new RuntimeException("aucune transaction renvoyée");
+                Map<String, Object> balance = fetchBalance(client, AUTH_HEADER);
+                String accountJson = buildAccountStatsJson(transactions, imageByName, balance);
+                Path accountOut = Path.of(outPath).resolveSibling("account-stats.json");
+                Files.writeString(accountOut, accountJson);
+                System.out.println("OK — " + transactions.size() + " transactions écrites dans " + accountOut);
+            } catch (Exception e) {
+                System.err.println("Compte indisponible, ancien fichier gardé : " + e.getMessage());
+            }
         } else {
             System.out.println("SKINPORT_CLIENT_ID / SKINPORT_CLIENT_SECRET absents — stats de compte ignorées.");
         }
