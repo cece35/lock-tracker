@@ -67,6 +67,13 @@
   .tabs button .n { opacity:.75; margin-left:4px; }
   .tabs button.on { color:#12100b; background:var(--accent); border-color:var(--accent); font-weight:600; }
 
+  /* Onglet « Alertes » : sa liste remplace tout le reste de la page (voir showAlertes) */
+  #alertes { display:none; }
+  body.alertes-on #alertes { display:block; }
+  body.alertes-on :is(.toolbar, #chips, #filters, #plan, #idle, #count, #list, #more, #help) { display:none !important; }
+  .card.parti { opacity:.75; }
+  .al-h { font-size:13px; font-weight:600; margin:14px 0 8px; }
+
   /* Barre de recherche, filtres, tri */
   .toolbar { display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-bottom:8px; }
   .search { position:relative; flex:1 1 220px; min-width:0; display:flex; }
@@ -225,6 +232,7 @@
   <div class="banner hidden" id="banner"></div>
 
   <div class="tabs" id="tabs" role="tablist">
+    <button type="button" data-t="alertes" id="tabAlertes" role="tab">Alertes</button>
     <button type="button" data-t="offres" role="tab">Offres<span class="n" id="nOffres"></span></button>
     <button type="button" data-t="tp" role="tab">Trade-protect<span class="n" id="nTp"></span></button>
     <button type="button" data-t="pat" role="tab">Patterns rares<span class="n" id="nPat"></span></button>
@@ -282,6 +290,7 @@
     <div class="actions"><button type="button" class="btn" id="resetFilters">↺ Réglages par défaut</button><button type="button" class="btn primary" id="closeFilters">OK</button></div>
   </div>
 
+  <section id="alertes"></section>
   <section class="plan hidden" id="plan"></section>
   <button type="button" class="idle hidden" id="idle"></button>
   <div class="count" id="count"></div>
@@ -1465,6 +1474,99 @@
     renderIdle();
     renderCount();
     renderList();
+    alertTab();
+  }
+
+  // ---------------------------------------------------------------- onglet « Alertes »
+  // Alertes envoyées sur le téléphone depuis 24 h et ce qu'elles sont devenues (../api/alertes, calculé par le VM). À part des
+  // autres onglets : ni filtre, ni tri, ni réglage gardé. Un serveur d'avant cette version répond par une erreur : c'est dit.
+  const GENRE = { deal: "Prix bas", float: "Bon float", pattern: "Motif rare", resume: "Sous protection" };
+  let AL = null, AL_ERR = null, AL_BUSY = false, AL_T = 0;
+  const alertesOn = () => document.body.classList.contains("alertes-on");
+  function alertTab() {
+    const on = alertesOn();
+    if (on) document.querySelectorAll("#tabs button").forEach(b => { const me = b.id === "tabAlertes"; b.classList.toggle("on", me); b.setAttribute("aria-selected", me); });
+  }
+  function showAlertes(on) {
+    if (on === alertesOn()) return;
+    document.body.classList.toggle("alertes-on", on);
+    render();
+    if (!on) return;
+    try { history.replaceState(null, "", "#alertes"); } catch (e) {}
+    renderAlertes();
+    loadAlertes();
+  }
+  async function loadAlertes() {
+    if (AL_BUSY) return;
+    AL_BUSY = true; AL_T = Date.now();
+    try {
+      const r = await ask("../api/alertes");
+      if (!r.ok || !r.d || !Array.isArray(r.d.alertes)) throw new Error("erreur " + r.status);
+      AL = r.d; AL_ERR = null;
+    } catch (e) { AL_ERR = e.message; }
+    AL_BUSY = false;
+    renderAlertes();
+  }
+  // Même demande que « Vérifier » des autres onglets : annonce reconnue à son numéro, sinon à son prix depuis l'alerte.
+  function alertVerif(a) {
+    const units = a.a.length ? a.a.map(id => ({ p: a.p, a: id, w: null, tl: a.tl, u: false }))
+      : Array.from({ length: a.n }, () => ({ p: a.p, a: null, w: null, tl: null, u: true }));
+    return { id: "alertes|" + a.k + "|" + a.p + "|" + a.t, req: { k: a.k, tp: a.tp, since: a.a.length ? a.tl || a.t : a.photo || a.t, photo: a.photo, units },
+      sig: JSON.stringify([a.k, units]) };
+  }
+  function alertState(a) {
+    if (a.st === "listed" || a.st === "unsure")
+      return [(a.n > a.reste ? a.reste + " sur " + a.n + " " : "") + (a.st === "listed" ? "encore en vente" : "peut-être encore en vente"), a.st === "listed" ? "pos" : "",
+        a.st === "listed" ? "Pas vendue d'après le flux des ventes" : "Le flux des ventes a été coupé depuis l'alerte : une vente a pu manquer"];
+    const after = a.st_t > a.t ? ", " + (a.st_t - a.t < 60e3 ? "moins d'1 min" : durTxt(a.st_t - a.t)) + " après l'alerte" : a.st_t ? ", avant l'alerte" : "";
+    return [{ sold: "vendue", relisted: "remise en vente à " + eur((a.st_p || 0) / 100), gone: "plus en vente" }[a.st] + (a.st === "gone" ? "" : after), "", ""];
+  }
+  function alertCard(a) {
+    const left = a.st === "listed" || a.st === "unsure", it = (BY_NAME && BY_NAME.get(a.k)) || { n: a.k }, vf = left ? alertVerif(a) : null;
+    const card = el("article", "card" + (left ? "" : " parti")), [txt, cls, title] = alertState(a);
+    const meta = (GENRE[a.genre] || "Alerte") + (left ? "" : " · " + (a.n > 1 ? a.n + " × " : "") + eur(a.p / 100)) + " · alerte " + fmtWhen(a.t, Date.now());
+    card.appendChild(headOf(it, meta, a.gain === null ? "" : signed(a.gain), "pos", a.gain === null ? "" : pct(a.gain / (a.p / 100 * (a.n || 1))), [badge(txt, cls, title)]));
+    const link = a.lien || skinportLink(it.p, it.n, 8, false);
+    const name = card.querySelector(".c-name");
+    if (!left) { name.href = ficheUrl(it.n); name.removeAttribute("target"); name.title = "Fiche du skin"; return card; }
+    name.href = link;
+    const g = el("div", "c-stats");
+    g.appendChild(stat("Prix", (a.n > 1 ? a.n + " × " : "") + eur(a.p / 100), a.tp ? "sous protection" + (a.libre ? ", libre le " + a.libre : "") : "sans protection"));
+    g.appendChild(stat("Revente prévue", a.vente === null ? "—" : eur(a.vente), a.vente === null ? "non chiffrée" : "au moment de l'alerte"));
+    if (a.float) g.appendChild(stat("Float", a.float.trim().replace(/\./g, ",")));
+    card.appendChild(g);
+    const d = el("div", "c-actions");
+    const sp = el("a", "btn small primary", "Skinport ↗"); sp.href = link; sp.target = "_blank"; sp.rel = "noopener"; d.appendChild(sp);
+    const f = el("a", "btn small", "Fiche"); f.href = ficheUrl(it.n); d.appendChild(f);
+    const b = verifButton(vf);
+    b.onclick = () => { runVerif(vf).then(renderAlertes); renderAlertes(); };
+    d.appendChild(b);
+    card.appendChild(d);
+    const line = verifLine(vf);
+    if (line) card.appendChild(line);
+    return card;
+  }
+  function renderAlertes() {
+    if (!alertesOn()) return;
+    const box = $("alertes"), L = AL ? AL.alertes : [], left = L.filter(a => a.st === "listed" || a.st === "unsure"), gone = L.filter(a => !left.includes(a));
+    box.innerHTML = "";
+    if (!AL || AL_ERR) {
+      const d = el("div", AL ? "empty" : "loading", !AL_ERR ? "Chargement des alertes…" : AL ? "Mise à jour impossible : les alertes affichées datent de " + hhmm(AL.now) + "." : "Les alertes ne sont pas disponibles pour l'instant.");
+      if (AL_ERR) { const b = el("button", "btn small primary", "↻ Réessayer"); b.type = "button"; b.onclick = loadAlertes; const r = el("div"); r.style.marginTop = "10px"; r.appendChild(b); d.appendChild(r); }
+      box.appendChild(d);
+      if (!AL) return;
+    }
+    box.appendChild(el("div", "count", L.length ? L.length + " alerte" + (L.length > 1 ? "s" : "") + " depuis 24 h · vérifiées à " + hhmm(AL.now) : "Aucune alerte depuis 24 h."));
+    const part = (title, rows) => {
+      if (!rows.length) return;
+      box.appendChild(el("div", "al-h", title));
+      const c = el("div", "cards");
+      for (const a of rows) c.appendChild(alertCard(a));
+      box.appendChild(c);
+    };
+    part((left.some(a => a.st === "listed") ? "Encore" : "Peut-être encore") + " en vente (" + left.length + ")", left.filter(a => a.st === "listed").concat(left.filter(a => a.st === "unsure")));
+    if (L.length && !left.length) box.appendChild(el("div", "empty", "Plus aucune n'est en vente."));
+    part("Parties (" + gone.length + ")", gone);
   }
 
   // ---------------------------------------------------------------- contrôles
@@ -1609,7 +1711,11 @@
 
   syncControls();
   render();
-  load().then(restorePlace);
+  document.querySelectorAll("#tabs button").forEach(x => { if (x.id !== "tabAlertes") x.addEventListener("click", () => showAlertes(false)); });
+  $("tabAlertes").onclick = () => showAlertes(true);
+  setInterval(() => { if (alertesOn() && document.visibilityState === "visible" && Date.now() - AL_T > 58e3) loadAlertes(); }, 5e3);
+  if (location.hash === "#alertes") showAlertes(true);
+  load().then(restorePlace).then(renderAlertes);      // images et liens des skins, une fois le catalogue là
   // Carnet rechargé quand le dernier chargement a 3 min (relevé de prix compris, voir checkPhoto) et que la page est visible, et au retour sur l'onglet s'il a plus de 3 min.
   setInterval(() => { if (document.visibilityState === "visible" && Date.now() - LOAD_T > 175e3) load(); }, 15e3);
   document.addEventListener("visibilitychange", () => {
