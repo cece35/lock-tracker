@@ -1308,7 +1308,7 @@ public class SkinGap {
         // (f = noms, rows = une ligne par skin), sans les images (servies à la demande par TradeLockServer, /img) :
         // ~4 Mo au lieu de ~19 Mo, ~0,7 Mo compressé. Mêmes valeurs que skins.json.
         StringBuilder lite = new StringBuilder("{\"v\":1,\"f\":[\"n\",\"p\",\"min\",\"ask\",\"xs\",\"xf\",\"xp\",\"xl\","
-                + "\"v7\",\"tmed\",\"h24\",\"h7\",\"h30\",\"h90\",\"qt\",\"fr\"],\"rows\":[");
+                + "\"v7\",\"tmed\",\"h24\",\"h7\",\"h30\",\"h90\",\"qt\",\"fr\",\"v30\"],\"rows\":[");
         boolean firstLite = true;
         for (Result r : results) {
             if (!firstLite) lite.append(",");
@@ -1320,7 +1320,8 @@ public class SkinGap {
                 .append(r.volumes().v7j()).append(",").append(r.tradable().median()).append(",")
                 .append(r.volumes().m24h()).append(",").append(r.volumes().m7j()).append(",")
                 .append(r.volumes().m30j()).append(",").append(r.volumes().m90j()).append(",")
-                .append((int) r.tradable().quantity()).append(",").append(floatRangeJson(floatRangeOf(r.name()))).append("]");
+                .append((int) r.tradable().quantity()).append(",").append(floatRangeJson(floatRangeOf(r.name()))).append(",")
+                .append(r.volumes().v30j()).append("]");
         }
         lite.append("]}");
         Files.writeString(jsonOut.resolveSibling("skins-lite.json"), lite.toString());
