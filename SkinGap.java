@@ -175,6 +175,19 @@ public class SkinGap {
         }
     }
 
+    // Heure à laquelle Skinport a calculé une liste (updated_at, le même sur toutes les lignes), pour le journal.
+    static String updatedAt(List<Object> list) {
+        Object u = ((Map<?, ?>) list.get(0)).get("updated_at");
+        return u instanceof Number ? java.time.Instant.ofEpochSecond(((Number) u).longValue()).toString().substring(11, 19) + " UTC" : "?";
+    }
+
+    // Skinport recalcule ses listes à +13 s de chaque tranche de 5 min et ne les sert que vers +40 s : appelé avant, il
+    // redonne les listes d'il y a 5 min (31 % des listes du 17 au 25/12/2026). Millisecondes à attendre jusqu'à +45 s.
+    static long waitForFreshMs(long nowMs) {
+        long s = nowMs % 300_000;
+        return s >= 10_000 && s < 45_000 ? 45_000 - s : 0;
+    }
+
     static String fetchUrl(HttpClient client, String url) throws Exception {
         HttpRequest.Builder rb = HttpRequest.newBuilder()
                 .uri(URI.create(url))
@@ -1024,6 +1037,11 @@ public class SkinGap {
                     (clientId + ":" + clientSecret).getBytes(StandardCharsets.UTF_8));
         }
 
+        long wait = waitForFreshMs(System.currentTimeMillis());
+        if (wait > 0) {
+            System.out.println("Attente de " + (wait + 999) / 1000 + " s : listes à jour de Skinport servies vers +40 s de chaque tranche de 5 min.");
+            Thread.sleep(wait);
+        }
         long fetchStart = System.currentTimeMillis();
         System.out.println("Récupération de l'historique des ventes (volume, toutes périodes)...");
         String jsonSales = fetchUrl(client, "https://api.skinport.com/v1/sales/history?app_id=730&currency=EUR");
@@ -1043,6 +1061,8 @@ public class SkinGap {
         checkList("historique des ventes", salesList, null);
         checkList("toutes les annonces", itemsAllList, "min_price");
         checkList("annonces sans trade-protect", itemsTradableList, "min_price");
+        System.out.println("Listes calculées par Skinport à " + updatedAt(itemsAllList) + " (toutes) et " + updatedAt(itemsTradableList)
+                + " (sans trade-protect), demandées à " + java.time.Instant.ofEpochMilli(fetchStart).toString().substring(11, 19) + " UTC.");
 
         // Archive brute facultative des trois réponses (variable SKINGAP_RAW_DIR) : le workflow en
         // garde une copie par heure sur le VM pour recalibrer le modèle sur des semaines de données,
