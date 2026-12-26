@@ -273,7 +273,8 @@
     <summary>Comment lire cette page</summary>
     <p><b>Une offre</b> = acheter les annonces les moins chères d'un skin (toutes celles d'un même prix) et les revendre
     <b>1 centime sous l'annonce suivante</b>, sans dépasser le haut des ventes récentes (ramenées au float du lot, voir
-    <b>prix de référence</b>) ni, pour les items sans float (caisses, stickers, agents…), le plafond de Skinport (2 × le
+    <b>prix de référence</b>), ni le <b>prix habituel + 8 %</b> (médiane, sur les dernières 24 h, du prix le plus bas du
+    marché, au float du lot), ni, pour les items sans float (caisses, stickers, agents…), le plafond de Skinport (2 × le
     prix suggéré, 3 × à partir de 1,50 € de prix suggéré),
     baissé si besoin pour que tout parte dans le délai choisi (et pour rester la moins chère quand l'annonce suivante n'a pas
     été vue, voir plus bas). Les annonces viennent du carnet du VM (flux live Skinport
@@ -291,6 +292,8 @@
     n'avait pas vues (07 au 15/12) : à 6 h / 24 h / 48 h, 18 / 34 / 43 % vendues, 17 / 32 / 40 % prévues (le calcul d'avant
     le 16/12 : 7 / 19 / 29 %) ; au-dessus de 20 €, meilleurs floats de l'usure 40 % vendus à 48 h pour 37 % prévus (30 %
     sans tenir compte du float), pires floats 33 % pour 35 %. Le marché varie d'un jour à l'autre (±10 points à 48 h).
+    <b>Revente lente</b> : presque toutes les ventes de ce skin portent des stickers, un charm ou un name tag ; la chance de
+    vendre vite serait trop optimiste, elle n'est pas affichée.
     <b>Sélection</b> : les offres qui rapportent le plus par euro et par jour, jusqu'au budget. <b>Budget</b> : ton solde, ou le
     montant saisi dans les filtres moins les achats payés depuis ; c'est le même sur tous tes appareils et outils.</p>
     <p><b>Prix de référence</b> = prix habituel de l'item pour le float du lot (celui de son pire exemplaire), d'après ses
@@ -869,10 +872,12 @@
     return d;
   }
 
+  // Prix de référence tiré de ventes avec stickers, charm ou name tag (moins de 3 ventes sans) : chance de vente trop optimiste.
+  const slowSale = lot => !!(lot.ref && lot.ref.usedApart);
   function wallTxt(lot) {
     if (lot.nextUnk) return "reste la moins chère : " + Math.round(lot.nextPi * 100) + " %";
     return lot.lowered ? "baissée pour partir en " + hz(S.horizon) : lot.capped ? (lot.capSp ? "plafond Skinport"
-      : lot.capRef && lot.w0 !== null ? "plafond : haut des ventes à ce float" : "plafond : haut des ventes")
+      : lot.capUsual ? "plafond : prix habituel + 8 %" : lot.capRef && lot.w0 !== null ? "plafond : haut des ventes à ce float" : "plafond : haut des ventes")
       : lot.wallKind === "connue" ? "1 ct sous " + eur(lot.wall) : lot.wallKind === "api" ? "1 ct sous le min API"
       : lot.wallKind === "inconnues" ? "1 ct sous le reste du marché" : "aucune annonce au-dessus";
   }
@@ -914,7 +919,9 @@
           + " % ; sinon elle est comptée comme invendue dans le délai." : "")
         + (wallOld ? " ⚠ L'annonce suivante (" + eur(lot.wall) + ") n'a pas été revue depuis plus de 24 h : son prix a pu baisser, la revente visée serait alors trop haute." : "")));
     const sale = lot.k > 1 ? dur(lot.T1) + " → " + dur(lot.Tk) : dur(lot.Tk);
-    stats.appendChild(stat("Vente", "≈ " + sale, Math.round(lot.pAll * 100) + " % en " + hz(S.horizon), "",
+    if (slowSale(lot)) stats.appendChild(stat("Vente", "revente lente", "souvent plus de 48 h", "",
+      "Presque toutes les ventes de ce skin portent des stickers, un charm ou un name tag : le délai calculé serait trop optimiste"));
+    else stats.appendChild(stat("Vente", "≈ " + sale, Math.round(lot.pAll * 100) + " % en " + hz(S.horizon), "",
       "Délai médian (1 chance sur 2) pour " + (lot.k > 1 ? "le 1er et le dernier exemplaire" : "vendre") + ", et probabilité que tout parte dans le délai choisi"));
     card.appendChild(stats);
     const extra = el("div", "c-extra");
@@ -973,14 +980,14 @@
       "coût " + eur(lot.cost) + " → revente nette " + eur(lot.netR * lot.k) + " = " + signed(lot.gain),
       "ventes tradables ≈ " + num(lot.D, lot.D < 10 ? 1 : 0) + "/j (" + (b.sales_t_7d || 0) + " vues dans le flux en 7 j)"
         + refTxt(lot),
-      "1re vente sous 24 h : " + Math.round(lot.p24 * 100) + " % ; nouvelles annonces moins chères attendues ≈ " + num(lot.nu, 1) + "/j",
+      (slowSale(lot) ? "" : "1re vente sous 24 h : " + Math.round(lot.p24 * 100) + " % ; ") + "nouvelles annonces moins chères attendues ≈ " + num(lot.nu, 1) + "/j",
       lot.nextUnk ? lot.unkLeft + " autre" + (lot.unkLeft > 1 ? "s" : "") + " annonce" + (lot.unkLeft > 1 ? "s" : "") + " pas vue"
         + (lot.unkLeft > 1 ? "s" : "") + " dans le flux : la moins chère sans doute vers " + eur(lot.nextMed)
         + " (estimé d'après les achats de l'annonce la moins chère rejoués sur le flux), " + Math.round(lot.nextPi * 100)
         + " % de chances que la revente reste la moins chère (sinon comptée invendue)" : "",
       lot.gapU !== null ? "prix de l'annonce suivante inconnu (pas vue dans le flux) : délai calculé avec l'écart habituel pour "
         + (b.q_t || 0) + " annonces, ≈ " + num((Math.exp(lot.gapU) - 1) * 100, 1) + " % au-dessus" : "",
-      lot.k > 1 ? "tout vendu sous " + hz(S.horizon) + " : " + Math.round(lot.pAll * 100) + " %" : "",
+      lot.k > 1 && !slowSale(lot) ? "tout vendu sous " + hz(S.horizon) + " : " + Math.round(lot.pAll * 100) + " %" : "",
       lot.U >= 0.5 ? "≈ " + Math.round(lot.U) + " annonce(s) pas vue(s) estimée(s) moins chère(s) devant les tiennes" : "",
       "annonces tradables connues : " + lot.knownAll + " sur " + (b.q_t || "?") + (lot.coverage !== null && lot.coverage < 0.9
         ? " (les autres, mises en vente avant l'enregistrement, peuvent être moins chères que la revente visée : "
@@ -1009,7 +1016,7 @@
         if (!l.unknown && l.old) ltd.appendChild(el("span", "sub unk", "⚠ " + l.old + " pas revue(s) depuis 24 h"));
         tr.appendChild(ltd);
         tr.appendChild(el("td", l.gain >= 0 ? "pos" : "neg", signed(l.gain)));
-        tr.appendChild(el("td", "", "≈ " + dur(lot.units[rank - 1].T)));
+        tr.appendChild(el("td", "", slowSale(lot) ? "lente" : "≈ " + dur(lot.units[rank - 1].T)));
         t.appendChild(tr);
       }
     } else {
@@ -1027,7 +1034,7 @@
         tr.appendChild(ltd);
         tr.appendChild(el("td", "", u.wear === null || u.wear === undefined ? "—" : u.wear.toFixed(4)));
         tr.appendChild(el("td", u.gain >= 0 ? "pos" : "neg", signed(u.gain)));
-        tr.appendChild(el("td", "", "≈ " + dur(u.T)));
+        tr.appendChild(el("td", "", slowSale(lot) ? "lente" : "≈ " + dur(u.T)));
         t.appendChild(tr);
       });
     }
@@ -1218,7 +1225,7 @@
       const kv = (label, value, cls) => { const s = el("span", "", label + " "); s.appendChild(el("b", cls || "", value)); return s; };
       k.appendChild(kv(PLAN.pick.length > 1 ? PLAN.pick.length + " offres ·" : "1 offre ·", "coût " + eur(PLAN.cost)));
       k.appendChild(kv("gain", signed(PLAN.gain) + " (" + pct(PLAN.roi) + ")", "pos"));
-      k.appendChild(kv("tout revendu en", "≈ " + dur(PLAN.tMax)));
+      k.appendChild(PLAN.pick.some(r => slowSale(r.lot)) ? kv("revente", "lente") : kv("tout revendu en", "≈ " + dur(PLAN.tMax)));
       if (PLAN.left >= 1) k.appendChild(kv("reste", eur(PLAN.left)));
       k.appendChild(el("span", "plan-toggle", open ? "▴ replier" : "▾ voir les offres"));
     }
@@ -1231,7 +1238,7 @@
         const a = el("a", "", (r.lot.k > 1 ? r.lot.k + " × " : "") + r.it.n);
         a.href = skinportLink(r.it.p, r.it.n, 8, r.lot.unknownIncluded); a.target = "_blank"; a.rel = "noopener";
         row.appendChild(a);
-        row.appendChild(el("span", "m hide-m", eur(r.lot.cost) + " · ≈ " + dur(r.lot.Tk)));
+        row.appendChild(el("span", "m hide-m", eur(r.lot.cost) + (slowSale(r.lot) ? " · revente lente" : " · ≈ " + dur(r.lot.Tk))));
         row.appendChild(el("span", "g", signed(r.lot.gain)));
         list.appendChild(row);
       }

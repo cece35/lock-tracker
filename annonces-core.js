@@ -536,12 +536,18 @@ function lotLamFor(ch, j, u) {
   return v;
 }
 // Plafond de revente d'un lot : haut des ventes ramenées au float du lot (refPrice, au moins 5 ventes tradables en 7 jours),
-// sinon comme avant (capOf : 90e centile brut, ou prix « Très rapide » sans concurrent) ; pour les items sans float, au plus
-// le plafond de prix de Skinport.
+// sinon comme avant (capOf : 90e centile brut, ou prix « Très rapide » sans concurrent) ; au plus 8 % au-dessus du prix le plus
+// bas habituel du skin (« m24 » du carnet : médiane sur 24 h du prix le plus bas du marché, ramenée au float du lot), car les
+// ventes se font près de ce prix : offres à 48 h rejouées du 09 au 25/12, 87 % gagnantes sans, 91 % avec, pour le même gain ;
+// pour les items sans float, au plus le plafond de prix de Skinport.
+const USUAL_CAP = 1.08;
+function usualCap(b, prem) { return b && b.m24 > 0 ? floorCents(USUAL_CAP * b.m24 / 100 * Math.exp(prem || 0)) : null; }
 function capFor(it, b, ref, lam, m, pr) {
   let cap = ref && (b.sales_t_7d || 0) >= REF.CAP_MIN_SALES
     ? { c: floorCents(ref.cap), src: "haut des ventes" + (ref.u0 >= 0 ? " ramenées à ce float" : ""), ref: true }
     : capOf(it, b, lam, m, pr);
+  const uc = usualCap(b, ref ? ref.prem : 0);
+  if (cap && uc !== null && uc < cap.c - 1e-9) cap = { c: uc, src: "8 % au-dessus du prix le plus bas habituel", usual: true };
   const spc = spCapOf(it, b);
   if (spc && (!cap || spc.c < cap.c - 1e-9)) {
     cap = { c: spc.c, src: "plafond de Skinport : " + spc.mult + " × le prix suggéré (" + spc.sp.toFixed(2) + " €)", sp: spc };
@@ -774,7 +780,7 @@ function bestLot(it, b, ctx) {
         p24: s.d.pWithin(24, 1), D: s.d.x.D, nu: s.d.x.nu, med: s.d.x.med, relMed: s.d.x.med ? s.R / s.d.x.med - 1 : null,
         wall, wallKind, wallLv, lowered, gapU: wallKind === "inconnue" && !nxt ? dctx.pre.gapUnknown : null,
         nextUnk: !!nxt, nextPi: nxt ? s.d.pi : null, nextMed: nxt ? nextMedian(nxt.m, nxt.med, nxt.q) : null, unkLeft,
-        capped: !lowered && cap.c <= wall - 0.01 + 1e-9, capSrc: cap.src, cap: cap.c, capSp: cap.sp || null, capRef: !!cap.ref, lam, m,
+        capped: !lowered && cap.c <= wall - 0.01 + 1e-9, capSrc: cap.src, cap: cap.c, capSp: cap.sp || null, capRef: !!cap.ref, capUsual: !!cap.usual, lam, m,
         ref: fu.ref, u0: F && !uUnknown ? uMax : null, w0: F && !uUnknown ? wWorst : null, uUnknown: F && uUnknown };
     }
   }
@@ -1101,7 +1107,7 @@ const API = {
   accept, lambdaOf, medianOf, capOf, rhoOf, fracBelow, nuOf, buildClock, hoursFor, salesWithin, probAtLeast,
   levelsOf, UFLOOR_MAX_AGE_MIN, ufloorOf, unknownBelow, minResale, bestLot, sigmaOf, DELAI, hasFloat, delaiItem, delaiVars,
   delaiRates, lamOfAct, actOfLam, delaiClock, lotChain, lotProb, lotLamFor, delaiLot, U_MAX, SP_CAP_SWITCH, spCapOf, gapUnknownOf, NEXT_UNK, nextAbove, nextMedian, mixHead,
-  WEAR_RANGE, uOf, FPREM, floatGroup, floatPrem, medianArr, wQuantile, REF, refPrice, capFor, setLearned, TP_MARGIN, TP_NOW, DOUBT, DOUBT_NF,
+  WEAR_RANGE, uOf, FPREM, floatGroup, floatPrem, medianArr, wQuantile, REF, refPrice, usualCap, capFor, setLearned, TP_MARGIN, TP_NOW, DOUBT, DOUBT_NF,
   doubt, bounded, tpMargin, tpNow, tpFactor, tpNowPrice, tpOffers, feedProblem, PATTERN_FAMILIES, patternFamily, isPatternItem, PAT_FAMILY_LABEL,
   fmtPatX, durTxt, fmtWhen, listedInfo, lotOld, lotListedInfo, patLocked, patLockOk, patStatusOf, nbsp, verifRequest,
   hmsTxt, eurC, verifUnitTxt, verifText

@@ -720,6 +720,16 @@ test("lot : plafond et délai pour le float du pire exemplaire, prudent si un fl
   assert.ok(!old.capRef && old.cap === 145.99, "carnet d'avant (sans ventes détaillées) : ancien plafond (90e centile brut)");
 });
 
+test("plafond de revente : au plus 8 % au-dessus du prix le plus bas habituel, au float du lot", () => {
+  const it = ksItem(), ctx = { minEur: 0, minPct: 0, horizonH: 168, budget: 0, hc: 168, nowMs: KS_T, firstLevel: true, anyMargin: true, keepSlow: true };
+  const free = A.bestLot(it, ksBook({ levels_t: [[11000, 1, 60]], q_t: 1, known_t: 1 }), ctx);
+  const low = A.bestLot(it, ksBook({ levels_t: [[11000, 1, 60]], q_t: 1, known_t: 1, m24: 10000 }), ctx);
+  near(low.cap, A.floorCents(1.08 * 100 * Math.exp(low.ref.prem)), 1e-9, "1,08 × 100 €, prime de float comprise");
+  assert.ok(low.ref.prem > 0 && low.capUsual && !low.capRef && low.R <= low.cap && low.cap < free.cap, "plafond plus bas que le haut des ventes");
+  const high = A.bestLot(it, ksBook({ levels_t: [[11000, 1, 60]], q_t: 1, known_t: 1, m24: 20000 }), ctx);
+  assert.ok(high.cap === free.cap && high.capRef && !high.capUsual, "prix habituel plus haut que les ventes : plafond inchangé");
+});
+
 test("items sans float : prix de référence sans prime, plafond de Skinport toujours appliqué", () => {
   const kw = { n: "Kilowatt Case", p: "https://skinport.com/market/container?item=Kilowatt%20Case", xl: 34.2, xs: 0.14, tmed: 0.48 };
   const kb = { q_t: 9941, known_t: 34, min_t: 7, levels_t: [[7, 33, 10], [17, 1, 600]], tradable: [], api_floor_t: null,
