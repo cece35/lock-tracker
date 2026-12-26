@@ -34,6 +34,7 @@
   h1 { font-size:20px; font-weight:600; margin:0; }
   .status { color:var(--muted); font-size:11.5px; }
   .status button { font:inherit; color:var(--muted); background:none; border:1px solid var(--border); border-radius:12px; padding:2px 9px; margin-left:6px; cursor:pointer; }
+  .status button.retry { color:#12100b; background:var(--accent); border-color:var(--accent); font-weight:600; }
   .status button:hover { color:var(--accent); border-color:var(--accent-dim); }
   .status .photo-diff { color:var(--accent); }
   .next-photo { display:inline-flex; align-items:center; gap:6px; margin-top:6px; font-size:12px; color:var(--text);
@@ -190,6 +191,19 @@
     .seg button { padding:7px 10px; }
     .plan-row { grid-template-columns:minmax(0, 1fr) auto; }
     .plan-row .m.hide-m { display:none; }
+  }
+  /* Au doigt : 40 px au moins ; rien ne change à la souris. */
+  @media (pointer: coarse) {
+    .status button.retry, .tabs button, .btn, .btn.small, .seg button, input[type=text], input[type=search], input[type=number], select { min-height:40px; }
+    .status button.retry { border-radius:20px; padding:2px 14px; }
+    /* petits à l'écran, zone étendue autour (toutes les puces ouvrent le même panneau) */
+    .chip, .status button { position:relative; }
+    .chip::after, .status button::after { content:""; position:absolute; left:0; right:0; top:50%; height:40px; transform:translateY(-50%); }
+    .search .clear { padding:11px 14px; right:0; } .search input { padding-right:42px; }
+    .c-name, .plan-row a, footer a { padding:12px 0; }
+    .plan-row a { margin:-12px 0; }
+    .f.check { min-height:40px; } .f.check input { width:22px; height:22px; }
+    .help summary { padding:12px 0; } footer a { padding:14px 0; }
   }
   @media (max-width: 380px) { .c-stats { grid-template-columns:minmax(0, 1fr) minmax(0, 1fr); } }
 </style>
@@ -422,11 +436,25 @@
 
   // ---------------------------------------------------------------- données
   let CAT = null, CAT_T = 0, BY_NAME = new Map(), BOOK = null, CLOCK = null, CLOCK_T = 0, PAT = null, PAT_ERR = null;
-  let MINE = new Map(), loading = false, dataErr = null, SOLDE = null, ACC = null, ACC_T = 0, BAL = null, LIMIT = null;
+  let MINE = new Map(), loading = false, dataErr = null, SOLDE = null, SOLDE_OK = false, ACC = null, ACC_T = 0, BAL = null, LIMIT = null;
+  // Une demande sans réponse est abandonnée après 45 s : sinon elle bloquait tous les rechargements suivants.
+  const WAIT_MS = 45e3;
+  async function ask(url, opts) {
+    const c = new AbortController(), timer = setTimeout(() => c.abort(), WAIT_MS);
+    try {
+      const r = await fetch(url, Object.assign({ cache: "no-store", signal: c.signal }, opts));
+      return { ok: r.ok, status: r.status, d: await r.json().catch(e => { if (c.signal.aborted || e.name === "TypeError") throw e; return null; }) };
+    } catch (e) {
+      throw new Error(c.signal.aborted ? "pas de réponse en " + WAIT_MS / 1e3 + " s" : e.name === "TypeError" ? "pas de connexion au site" : e.message);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
   async function fetchJson(url) {
-    const r = await fetch(url, { cache: "no-store" });
-    if (!r.ok) throw new Error(url + " : HTTP " + r.status);
-    return r.json();
+    const r = await ask(url);
+    if (!r.ok) throw new Error("erreur " + r.status + " du site");
+    if (r.d === null) throw new Error("réponse illisible");
+    return r.d;
   }
   // Catalogue des prix : skins-lite.json (colonnes f, lignes rows), sinon skins.json complet.
   async function loadCatalog() {
@@ -438,14 +466,28 @@
       return fetchJson("skins.json");
     }
   }
+  // book-offres.json : le carnet réduit par book.py aux skins qui peuvent donner une offre, tradable ou sous protection, avec
+  // n'importe quel réglage (rechargé toutes les 3 min, book.json entier faisait plus de 100 Mo par heure). Le carnet entier
+  // sert pour une recherche ou « montrer aussi les skins sans marge », et quand le fichier léger manque ou n'est plus à jour.
+  const needFull = () => S.showAll || !!S.search.trim() || S.minEur < 0 || S.minPct < 0 || S.z < 0;
+  let LOAD_T = 0, LIGHT_OFF = 0;                   // pas de nouvel essai du fichier léger avant cette heure
+  async function fetchBook() {
+    if (!needFull() && Date.now() >= LIGHT_OFF) {
+      const r = await ask("book-offres.json");
+      if (r.ok && r.d && r.d.light && r.d.items && Date.now() - r.d.generated < 6 * 60e3) return r.d;
+      LIGHT_OFF = Date.now() + 10 * 60e3;
+    }
+    return fetchJson("book.json");
+  }
   async function load() {
     if (loading) return;
-    loading = true;
+    loading = true; LOAD_T = Date.now();
+    renderStatus();
     try {
       const needCat = !CAT || Date.now() - CAT_T > 10 * 60e3;
       const side = [
         fetchJson("patterns.json").then(d => { PAT = d; PAT_ERR = null; }, e => { PAT_ERR = e.message; }),
-        fetchJson("../api/solde").then(d => { SOLDE = d && typeof d.eur === "number" ? d : null; }, () => {}),
+        fetchJson("../api/solde").then(d => { SOLDE = d && typeof d.eur === "number" ? d : null; SOLDE_OK = true; }, () => {}),
         Date.now() - ACC_T > 4 * 60e3 ? fetchJson("account-stats.json").then(d => { ACC = d; ACC_T = Date.now(); }, () => {}) : null,
         fetchJson("mes-annonces.json").then(d => {
           const m = new Map();
@@ -453,7 +495,7 @@
           MINE = m;
         }, () => {})
       ];
-      const [cat, book] = await Promise.all([needCat ? loadCatalog() : null, fetchJson("book.json")]);
+      const [cat, book] = await Promise.all([needCat ? loadCatalog() : null, fetchBook()]);
       await Promise.all(side);
       if (cat) {
         CAT = cat; CAT_T = Date.now(); BY_NAME = new Map(cat.map(it => [it.n, it]));
@@ -471,10 +513,10 @@
       recompute();
     } catch (e) {
       dataErr = e.message;
-      renderStatus();
     } finally {
       loading = false;
-      renderStatus();
+      if (!BOOK || !CAT) render(); else renderStatus();
+      if (!dataErr && BOOK && BOOK.light && needFull()) load();      // recherche commencée pendant le chargement
     }
   }
 
@@ -511,10 +553,9 @@
   const budgetOf = () => LIMIT ? LIMIT.eur : BAL ? BAL.eur : null;
   async function saveSolde(body) {
     try {
-      const r = await fetch("../api/solde", { method: "POST", cache: "no-store", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
-      const d = await r.json();
-      if (!r.ok) throw new Error(d && d.error ? d.error : "HTTP " + r.status);
-      SOLDE = d;
+      const r = await ask("../api/solde", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+      if (!r.ok || !r.d) throw new Error(r.d && r.d.error ? r.d.error : "erreur " + r.status + " du site");
+      SOLDE = r.d; SOLDE_OK = true;
     } catch (e) { window.alert("Pas enregistré : " + e.message); }
     syncControls();
     recompute();
@@ -523,7 +564,9 @@
     const cur = BAL ? BAL.eur : "";
     const v = window.prompt("Ton solde Revolut actuel, en euros :", cur === "" ? "" : String(cur).replace(".", ","));
     if (v === null) return;
-    const val = Number(String(v).replace(/\s/g, "").replace("€", "").replace(",", "."));
+    const typed = String(v).replace(/\s/g, "").replace("€", "").replace(",", ".");
+    if (!typed) { window.alert("Réponse vide : ton solde n'a pas changé."); return; }      // Number("") vaut 0
+    const val = Number(typed);
     if (!(val >= 0)) { window.alert("Montant illisible : " + v); return; }
     await saveSolde({ eur: val });      // efface aussi un budget saisi
   }
@@ -687,6 +730,7 @@
     PLAN = planOf(LISTS.offres);
     PICKED = new Set(PLAN ? PLAN.pick.map(r => r.key) : []);
     render();
+    if (BOOK.light && needFull()) load();      // affiché tout de suite avec les offres, complété dès que le carnet entier est là
   }
   let recomputeTimer = null;
   function recomputeSoon() { clearTimeout(recomputeTimer); recomputeTimer = setTimeout(recompute, 220); }
@@ -705,9 +749,8 @@
     renderList();
     let v;
     try {
-      const r = await fetch("../api/verifier", { method: "POST", cache: "no-store", headers: { "Content-Type": "application/json" }, body: JSON.stringify(vf.req) });
-      const d = await r.json().catch(() => null);
-      if (!r.ok || !d || !Array.isArray(d.units) || d.units.length !== vf.req.units.length) throw new Error(d && d.error ? d.error : "HTTP " + r.status);
+      const r = await ask("../api/verifier", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(vf.req) }), d = r.d;
+      if (!r.ok || !d || !Array.isArray(d.units) || d.units.length !== vf.req.units.length) throw new Error(d && d.error ? d.error : "erreur " + r.status + " du site");
       v = { sig: vf.sig, res: d };
     } catch (e) {
       v = { sig: vf.sig, err: "vérification impossible : " + e.message };
@@ -738,10 +781,12 @@
   function renderStatus() {
     const st = $("status");
     st.innerHTML = "";
-    if (dataErr) { st.append("Impossible de charger les données : " + dataErr + " "); }
-    else if (!BOOK) { st.append("Chargement des annonces et des prix…"); return; }
-    else {
-      const now = Date.now();
+    const now = Date.now(), ready = BOOK && CAT, banner = $("banner");
+    let alert = "";
+    if (!ready) {
+      if (!dataErr || loading) { st.append("Chargement des annonces et des prix…"); banner.classList.add("hidden"); return; }
+      alert = "Les annonces n'ont pas pu être chargées : " + dataErr + ".";
+    } else {
       st.append("Carnet de " + hhmm(BOOK.generated) + " · flux il y a " + Math.max(0, Math.round((now - BOOK.feed_last_event) / 60000))
         + " min · photo API " + hhmm(BOOK.rest_t0));
       if (PHOTO_DIFF && PHOTO_DIFF.t === BOOK.rest_t0 && (PHOTO_DIFF.gone || PHOTO_DIFF.moved || PHOTO_DIFF.added)) {
@@ -751,12 +796,15 @@
         if (d.added) parts.push(d.added + " nouvelle" + (d.added > 1 ? "s" : ""));
         st.appendChild(el("span", "photo-diff", " · photo de " + hhmm(d.t) + " : " + parts.join(", ")));
       }
-      const prob = feedProblem(BOOK, now), banner = $("banner");
-      banner.classList.toggle("hidden", !prob);
-      if (prob) banner.textContent = "⚠ " + prob.what + " depuis " + hhmm(prob.since)
-        + " : le carnet n'est plus à jour, des annonces affichées ont pu être vendues entre-temps (vérifie sur Skinport avant d'acheter).";
+      // Au retour sur la page, le rechargement est déjà en route : pas d'alerte tant qu'il n'a pas échoué.
+      const prob = feedProblem(BOOK, now), sold = " Des annonces affichées ont pu être vendues ou changer de prix : vérifie sur Skinport avant d'acheter.";
+      if (dataErr) alert = "Mise à jour impossible (" + dataErr + ") : les annonces affichées datent de " + hhmm(BOOK.generated) + ", il y a " + durTxt(now - BOOK.generated) + "." + sold;
+      else if (prob && !loading) alert = prob.what + " depuis " + hhmm(prob.since) + " (il y a " + durTxt(now - prob.since) + ")." + sold;
+      else if (prob) alert = banner.classList.contains("hidden") ? "" : banner.textContent.slice(2);
     }
-    const b = el("button", "", loading ? "…" : "↻ actualiser");
+    banner.classList.toggle("hidden", !alert);
+    if (alert) banner.textContent = "⚠ " + alert;
+    const b = el("button", dataErr ? "retry" : "", loading ? "…" : dataErr ? "↻ Réessayer" : "↻ actualiser");
     b.type = "button"; b.onclick = () => load();
     st.appendChild(b);
   }
@@ -1186,7 +1234,7 @@
   }
   function renderPlan() {
     const box = $("plan");
-    if (S.tab !== "offres") { box.classList.add("hidden"); return; }
+    if (S.tab !== "offres" || ((!BOOK || !CAT) && dataErr)) { box.classList.add("hidden"); return; }
     box.classList.remove("hidden");
     box.innerHTML = "";
     if (!PLAN) {
@@ -1199,6 +1247,11 @@
         return;
       }
       head.appendChild(el("span", "plan-title", "Ton solde Revolut"));
+      if (!BOOK || !CAT || !SOLDE_OK) {      // rien de chargé : ne pas dire « pas encore connu »
+        head.appendChild(el("span", "plan-kpis", BOOK && CAT ? "indisponible pour l'instant" : "…"));
+        box.appendChild(head);
+        return;
+      }
       head.appendChild(el("span", "plan-kpis", "pas encore connu : donne-le une fois, la page le tient ensuite à jour"));
       head.appendChild(soldeBtn("Indiquer mon solde"));
       box.appendChild(head);
@@ -1272,7 +1325,16 @@
     const list = $("list");
     list.innerHTML = "";
     const rows = LISTS[S.tab] || [];
-    if (!BOOK || !CAT) { list.appendChild(el("div", "loading", dataErr ? "Données indisponibles." : "Chargement…")); return; }
+    if (!BOOK || !CAT) {
+      const d = el("div", "loading", dataErr && !loading ? "Données indisponibles." : "Chargement…");
+      if (dataErr && !loading) {
+        const b = el("button", "btn small primary", "↻ Réessayer");
+        b.type = "button"; b.onclick = () => { load(); render(); };
+        const row = el("div"); row.style.marginTop = "10px"; row.appendChild(b); d.appendChild(row);
+      }
+      list.appendChild(d);
+      return;
+    }
     if (!rows.length) list.appendChild(emptyState());
     const mk = S.tab === "offres" ? offerCard : S.tab === "tp" ? tpCard : patCard;
     for (const r of rows.slice(0, shown)) list.appendChild(mk(r));
@@ -1283,7 +1345,9 @@
   function renderCount() {
     const rows = LISTS[S.tab] || [];
     let t = "";
-    if (S.tab === "offres") {
+    if (!BOOK || !CAT) {
+      t = dataErr ? "" : "…";
+    } else if (S.tab === "offres") {
       const good = rows.filter(r => !r.weak).length;
       t = good + " offre" + (good > 1 ? "s" : "") + " rentable" + (good > 1 ? "s" : "") + " revendue" + (good > 1 ? "s" : "") + " en " + hz(S.horizon)
         + (rows.length > good ? " · " + (rows.length - good) + " sans marge" : "");
@@ -1294,6 +1358,7 @@
       t = rows.length + " pattern(s) sur " + PAT.rule.keep_days + " jours, dont " + n + " peut-être encore en vente"
         + (Date.now() - PAT.generated > 10 * 60e3 ? " · ⚠ pas mis à jour depuis " + hhmm(PAT.generated) : "");
     }
+    if (BOOK && BOOK.light && needFull() && S.tab !== "pat" && !dataErr) t += " · chargement de tous les skins…";
     $("count").textContent = t;
     $("nOffres").textContent = BOOK ? String(LISTS.offres.filter(r => !r.weak).length) : "";
     $("nTp").textContent = BOOK ? String(LISTS.tp.length) : "";
@@ -1304,7 +1369,7 @@
     const c = [];
     const add = (label, value, key) => c.push([label, value, key]);
     if (S.tab === "offres") {
-      add("budget", LIMIT ? eur(LIMIT.eur) + " (saisi)" : BAL ? "solde " + eur(BAL.eur) : "solde inconnu", "budget");
+      add("budget", LIMIT ? eur(LIMIT.eur) + " (saisi)" : BAL ? "solde " + eur(BAL.eur) : !BOOK || !CAT ? "…" : "solde inconnu", "budget");
       add("gain ≥", eur(S.minEur || 0), "minEur");
       add("marge ≥", num(S.minPct || 0) + " %", "minPct");
       add("revendu en", hz(S.horizon), "horizon");
@@ -1471,12 +1536,35 @@
     box.appendChild(bar);
   }
   setInterval(tickPhoto, 1000);
+  setInterval(renderStatus, 30e3);      // âge des données, même quand une demande reste sans réponse
+
+  // Retour depuis une fiche : le navigateur reprend d'habitude la page telle quelle (TradeLockServer.java permet de la garder).
+  // Sinon elle est refaite : on remet la même hauteur, le même nombre de cartes et les mêmes détails dépliés.
+  const BACK_KEY = "skingap_affaires_retour", BACK_MS = 30 * 60e3;
+  let BACK = null;
+  try {
+    const nav = performance.getEntriesByType("navigation")[0], b = JSON.parse(sessionStorage.getItem(BACK_KEY) || "null");
+    if (nav && nav.type === "back_forward" && b && b.tab === S.tab && Date.now() - b.t < BACK_MS) BACK = b;
+  } catch (e) {}
+  window.addEventListener("pagehide", () => {
+    try { sessionStorage.setItem(BACK_KEY, JSON.stringify({ t: Date.now(), tab: S.tab, y: window.scrollY, shown, open: [...EXPANDED] })); } catch (e) {}
+  });
+  window.addEventListener("pageshow", e => { if (e.persisted && (dataErr || (BOOK && Date.now() - BOOK.generated > 3 * 60e3))) load(); });
+  function restorePlace() {
+    if (!BACK || !BOOK || !CAT) return;
+    const b = BACK;
+    BACK = null;
+    shown = Math.max(PAGE, b.shown || 0);
+    for (const k of b.open || []) EXPANDED.add(k);
+    renderList();
+    if (window.scrollY < 50) window.scrollTo(0, b.y);      // sauf si tu as déjà fait défiler
+  }
 
   syncControls();
   render();
-  load();
-  // Carnet rechargé toutes les 3 min quand la page est visible, et au retour sur l'onglet s'il a plus de 3 min.
-  setInterval(() => { if (document.visibilityState === "visible") load(); }, 3 * 60e3);
+  load().then(restorePlace);
+  // Carnet rechargé quand le dernier chargement a 3 min (relevé de prix compris, voir checkPhoto) et que la page est visible, et au retour sur l'onglet s'il a plus de 3 min.
+  setInterval(() => { if (document.visibilityState === "visible" && Date.now() - LOAD_T > 175e3) load(); }, 15e3);
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "visible" && BOOK && Date.now() - BOOK.generated > 3 * 60e3) load();
   });
