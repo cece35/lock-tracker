@@ -720,6 +720,12 @@ test("lot : plafond et délai pour le float du pire exemplaire, prudent si un fl
   assert.ok(!old.capRef && old.cap === 145.99, "carnet d'avant (sans ventes détaillées) : ancien plafond (90e centile brut)");
 });
 
+test("skin vendu moins de 3 fois en 30 jours : hors sélection, avec l'ancien et le nouveau catalogue", () => {
+  assert.ok(A.rareSale({ v30: 2, xl: 1 }, {}) && !A.rareSale({ v30: 3, xl: 0.01 }, {}), "compte exact du catalogue");
+  assert.ok(A.rareSale({ v30: 0 }, { sales_7d: 2 }) && !A.rareSale({ v30: 0 }, { sales_7d: 3 }), "ventes vues dans le flux");
+  assert.ok(A.rareSale({ xl: 0.09 }, null) && !A.rareSale({ xl: 0.11 }, null) && A.rareSale({}, {}), "ancien catalogue : rythme moyen");
+});
+
 test("plafond de revente : au plus 8 % au-dessus du prix le plus bas habituel, au float du lot", () => {
   const it = ksItem(), ctx = { minEur: 0, minPct: 0, horizonH: 168, budget: 0, hc: 168, nowMs: KS_T, firstLevel: true, anyMargin: true, keepSlow: true };
   const free = A.bestLot(it, ksBook({ levels_t: [[11000, 1, 60]], q_t: 1, known_t: 1 }), ctx);

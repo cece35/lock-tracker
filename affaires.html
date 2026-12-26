@@ -121,6 +121,7 @@
   .plan-toggle { color:var(--accent); font-size:11.5px; }
 
   .count { color:var(--muted); font-size:12px; margin:4px 0 10px; }
+  .old-toggle { grid-column:1 / -1; text-align:left; }
 
   /* Cartes */
   .cards { display:grid; grid-template-columns:repeat(auto-fill, minmax(380px, 1fr)); gap:12px; }
@@ -162,7 +163,7 @@
   .detail th:first-child, .detail td:first-child { text-align:left; }
   .detail .sub { display:block; color:var(--muted); font-size:10.5px; }
   .unk { color:var(--accent); }
-  .empty { background:var(--surface); border:1px dashed var(--border); border-radius:6px; padding:18px; color:var(--muted); line-height:1.6; }
+  .empty { grid-column:1 / -1; background:var(--surface); border:1px dashed var(--border); border-radius:6px; padding:18px; color:var(--muted); line-height:1.6; }
   .empty b { color:var(--text); font-weight:500; }
   .empty button { margin-top:8px; }
   #more { display:block; margin:16px auto 0; }
@@ -294,7 +295,9 @@
     sans tenir compte du float), pires floats 33 % pour 35 %. Le marché varie d'un jour à l'autre (±10 points à 48 h).
     <b>Revente lente</b> : presque toutes les ventes de ce skin portent des stickers, un charm ou un name tag ; la chance de
     vendre vite serait trop optimiste, elle n'est pas affichée.
-    <b>Sélection</b> : les offres qui rapportent le plus par euro et par jour, jusqu'au budget. <b>Budget</b> : ton solde, ou le
+    <b>Offres plus anciennes</b> : après 2 h, ce qui n'est pas parti est souvent mauvais ; ces offres sont repliées en bas de la liste.
+    <b>Sélection</b> : les offres de moins de 2 h qui rapportent le plus par euro et par jour, jusqu'au budget, jamais un skin
+    vendu moins de 3 fois en 30 jours. <b>Budget</b> : ton solde, ou le
     montant saisi dans les filtres moins les achats payés depuis ; c'est le même sur tous tes appareils et outils.</p>
     <p><b>Prix de référence</b> = prix habituel de l'item pour le float du lot (celui de son pire exemplaire), d'après ses
     ventes tradables des 7 derniers jours vues dans le flux : sans les ventes à part (stickers, charms, name tag, Factory New
@@ -349,7 +352,7 @@
     PAT_FAMILY_LABEL, durTxt } = A;
 
   // ---------------------------------------------------------------- réglages
-  const KEY = "skingap_affaires_v1";
+  const KEY = "skingap_affaires_v2", KEY_V1 = "skingap_affaires_v1";
   const DEFAULTS = { tab: "offres", minEur: 0.5, minPct: 3, horizon: 48, minLam: null, priceMin: null, priceMax: null,
     unknown: "ignore", type: "all", cat: "", search: "", onlyNew: false, showAll: false, sortOff: "perday",
     z: 1, maxDays: 8, tpProb: 50, tpSell: "after", sortTp: "gap", patFam: "", patSt: "all", patLock: "all", sortPat: "recent",
@@ -366,9 +369,16 @@
   const FKEYS = { all: ["priceMin", "priceMax", "type", "cat"],
     offres: ["minEur", "minPct", "horizon", "minLam", "unknown", "onlyNew", "showAll"],
     tp: ["minEur", "minPct", "z", "tpProb", "maxDays", "tpSell"], pat: ["patFam", "patSt", "patLock"] };
-  const PAGE = 40, MIN_DAYS = 0.25, NEW_MS = 60 * 60e3, ODD_PRICE = 0.5, ODD_ROI = 0.6, FLOOR_MOVES_MS = 3 * 3600e3;
+  const PAGE = 40, MIN_DAYS = 0.25, NEW_MS = 60 * 60e3, FRESH_MS = 2 * 3600e3, ODD_PRICE = 0.5, ODD_ROI = 0.6, FLOOR_MOVES_MS = 3 * 3600e3;
   let S = Object.assign({}, DEFAULTS);
-  try { const raw = localStorage.getItem(KEY); if (raw) Object.assign(S, JSON.parse(raw)); } catch (e) {}
+  try {
+    const raw = localStorage.getItem(KEY), v1 = raw ? null : JSON.parse(localStorage.getItem(KEY_V1) || "null");
+    if (v1) {      // réglages d'avant le 26/12/2026 repris, sauf ce qu'écrivaient les deux boutons retirés (7 jours ; 1 % et 0,20 €)
+      if (v1.horizon === 168) delete v1.horizon;
+      if (v1.minPct === 1 && v1.minEur === 0.2) { delete v1.minPct; delete v1.minEur; }
+    }
+    Object.assign(S, v1 || JSON.parse(raw || "{}"));
+  } catch (e) {}
   const HASH_TAB = { "#tp": "tp", "#patterns": "pat", "#offres": "offres" };
   if (HASH_TAB[location.hash]) S.tab = HASH_TAB[location.hash];
   if (!SORTS[S.tab]) S.tab = DEFAULTS.tab;
@@ -565,7 +575,9 @@
       // Prix instable : annonce au min API dont le vendeur a changé le prix au moins 2 fois en 3 h, ou l'a remonté sur la
       // dernière photo. Affichée, marquée, mais pas dans la sélection.
       const fi = floorInfo(b, lot, now), unstable = !!(fi && (fi.edits >= 2 || fi.raised));
-      out.push({ key, it, b, lot, weak, odd, fi, unstable, li, perDay: lot.gain / days, roiDay: lot.roi / days });
+      // Les bonnes offres partent vite : après 2 h, ce qui reste est souvent mauvais (affiché replié, hors sélection).
+      const fresh = !!(li.t && now - li.t < FRESH_MS), rare = A.rareSale(it, b);
+      out.push({ key, it, b, lot, weak, odd, fi, unstable, li, fresh, rare, perDay: lot.gain / days, roiDay: lot.roi / days });
     }
     const by = {
       perday: (a, c) => c.perDay - a.perDay, gain: (a, c) => c.lot.gain - a.lot.gain, roi: (a, c) => c.lot.roi - a.lot.roi,
@@ -599,11 +611,11 @@
     };
   }
 
-  // Sélection : les offres qui rapportent le plus par euro et par jour, ajoutées tant qu'elles tiennent dans le budget.
+  // Sélection : les offres récentes qui rapportent le plus par euro et par jour, ajoutées tant qu'elles tiennent dans le budget.
   function planOf(rows) {
     const budget = budgetOf() || 0;
     if (!(budget > 0)) return null;
-    const cand = rows.filter(r => !r.weak && !r.odd && !r.unstable && r.lot.gain > 0 && isFinite(r.lot.Tk)).sort((a, c) => c.roiDay - a.roiDay);
+    const cand = rows.filter(r => !r.weak && !r.odd && !r.unstable && r.fresh && !r.rare && r.lot.gain > 0 && isFinite(r.lot.Tk)).sort((a, c) => c.roiDay - a.roiDay);
     let left = budget;
     const pick = [];
     for (const r of cand) if (r.lot.cost <= left + 1e-9) { pick.push(r); left -= r.lot.cost; }
@@ -888,6 +900,8 @@
     const meta = [catFr(it), typeLabel(it.n), "≈ " + num(lot.lam, lot.lam < 10 ? 1 : 0) + " ventes/j"].filter(Boolean).join(" · ");
     const bs = [];
     if (PICKED.has(r.key)) bs.push(badge("★ dans la sélection", "acc", "Fait partie des offres choisies pour ton budget (bloc Sélection)"));
+    if (r.fresh) bs.push(badge((lot.unknownIncluded ? "il y a moins de " : "il y a ") + durTxt(now - r.li.t), "pos", "Mise en vente il y a moins de 2 h"));
+    if (r.rare) bs.push(badge("⚠ se vend rarement", "neg", "Moins de " + A.MIN_SALES_30 + " ventes en 30 jours : exclue de la sélection"));
     if (r.weak) bs.push(badge("sans marge", "neg", "Pas rentable avec tes réglages : affiché parce que « Montrer aussi les skins sans marge » est coché"));
     if (r.odd) bs.push(badge("⚠ trop beau ?", "neg", "Prix d'achat bien en dessous des ventes habituelles (prix typique " + eur(lot.m) + ") ou marge de plus de "
       + Math.round(ODD_ROI * 100) + " % : l'annonce est peut-être réservée, déjà retirée, ou d'une autre variante. Vérifie sur Skinport avant d'acheter. "
@@ -897,7 +911,6 @@
       "L'annonce au min API n'est pas nouvelle : son vendeur a changé son prix (le nombre d'annonces n'a pas bougé sur la photo de l'API)."
       + (r.unstable ? " Prix instable : exclue de la sélection." : "")));
     else if (r.unstable) bs.push(badge("⚠ prix instable", "neg", "Le vendeur de l'annonce au min API change souvent son prix : exclue de la sélection."));
-    else if (r.li.t && now - r.li.t < NEW_MS) bs.push(badge("nouvelle", "pos", "Mise en vente il y a moins d'1 h"));
     const perDay = isFinite(lot.Tk) && lot.gain > 0 ? " · " + signed(r.perDay).replace("+", "") + "/j" : "";
     card.appendChild(headOf(it, meta, signed(lot.gain), lot.gain >= 0 ? "pos" : "neg", pct(lot.roi) + perDay, bs, lot.unknownIncluded));
 
@@ -1220,7 +1233,7 @@
       + (LIMIT ? " (budget saisi)" : "")));
     const k = el("div", "plan-kpis");
     if (!PLAN.pick.length) {
-      k.appendChild(el("span", "", PLAN.cand ? "aucune offre rentable ne tient dans ce budget" : "aucune offre rentable avec ces réglages pour l'instant"));
+      k.appendChild(el("span", "", PLAN.cand ? "aucune offre récente ne tient dans ce budget" : "aucune offre récente à te proposer pour l'instant"));
     } else {
       const kv = (label, value, cls) => { const s = el("span", "", label + " "); s.appendChild(el("b", cls || "", value)); return s; };
       k.appendChild(kv(PLAN.pick.length > 1 ? PLAN.pick.length + " offres ·" : "1 offre ·", "coût " + eur(PLAN.cost)));
@@ -1245,7 +1258,7 @@
       if (PLAN.pick.length > 12) list.appendChild(el("div", "plan-note", "+ " + (PLAN.pick.length - 12) + " autres (marquées ★ dans la liste)"));
       box.appendChild(list);
     }
-    if (open || !PLAN.pick.length) box.appendChild(el("div", "plan-note", "Les offres qui rapportent le plus par euro et par jour, ajoutées tant qu'elles tiennent dans "
+    if (open || !PLAN.pick.length) box.appendChild(el("div", "plan-note", "Les offres de moins de 2 h qui rapportent le plus par euro et par jour, ajoutées tant qu'elles tiennent dans "
       + (LIMIT ? "le budget saisi" : "ton solde") + ", marquées ★ dans la liste. Revois chaque annonce sur Skinport avant d'acheter."));
     const sn = LIMIT ? budgetNote() : soldeNote();
     if (open || !PLAN.pick.length) {
@@ -1260,11 +1273,9 @@
     const d = el("div", "empty");
     if (S.tab === "offres") {
       d.appendChild(el("b", "", "Aucune offre rentable avec ces réglages pour l'instant."));
-      d.appendChild(el("div", "", "Le marché est efficace au prix le plus bas : les vraies affaires apparaissent surtout quand une annonce pas chère arrive (plus souvent la journée et le soir) et partent vite. Tu peux élargir les réglages :"));
-      const b1 = el("button", "btn small", "Revente en 7 jours"); b1.type = "button"; b1.onclick = () => { S.horizon = 168; syncControls(); changed(); };
-      const b2 = el("button", "btn small", "Marge ≥ 1 %"); b2.type = "button"; b2.onclick = () => { S.minPct = 1; S.minEur = 0.2; syncControls(); changed(); };
+      d.appendChild(el("div", "", "Le marché est efficace au prix le plus bas : les vraies affaires apparaissent surtout quand une annonce pas chère arrive (plus souvent la journée et le soir) et partent vite."));
       const b3 = el("button", "btn small", "Montrer tous les skins"); b3.type = "button"; b3.onclick = () => { S.showAll = true; syncControls(); changed(); };
-      const row = el("div", "c-actions"); row.style.marginTop = "8px"; row.append(b1, b2, b3);
+      const row = el("div", "c-actions"); row.style.marginTop = "8px"; row.append(b3);
       d.appendChild(row);
     } else if (S.tab === "tp") {
       d.appendChild(el("b", "", "Aucune offre trade-protect rentable après la marge de sécurité."));
@@ -1275,6 +1286,16 @@
     return d;
   }
 
+  let OLD_OPEN = false;
+  function oldToggle(n) {
+    const b = el("button", "btn old-toggle", (OLD_OPEN ? "▾ " : "▸ ") + n + (n > 1 ? " offres plus anciennes, souvent mauvaises" : " offre plus ancienne, souvent mauvaise"));
+    b.type = "button";
+    b.title = "Mises en vente il y a plus de 2 h (ou heure inconnue) : les autres acheteurs les ont laissées";
+    b.setAttribute("aria-expanded", OLD_OPEN);
+    b.onclick = () => { OLD_OPEN = !OLD_OPEN; renderList(); };
+    return b;
+  }
+
   function renderList() {
     const list = $("list");
     list.innerHTML = "";
@@ -1282,18 +1303,24 @@
     if (!BOOK || !CAT) { list.appendChild(el("div", "loading", dataErr ? "Données indisponibles." : "Chargement…")); return; }
     if (!rows.length) list.appendChild(emptyState());
     const mk = S.tab === "offres" ? offerCard : S.tab === "tp" ? tpCard : patCard;
-    for (const r of rows.slice(0, shown)) list.appendChild(mk(r));
-    $("more").classList.toggle("hidden", rows.length <= shown);
-    $("more").textContent = "Afficher plus (" + (rows.length - shown) + ")";
+    // Offres : d'abord celles de moins de 2 h, les autres repliées (sauf pour une recherche ou « sans marge » : tout est demandé)
+    const fold = S.tab === "offres" && !S.search && !S.showAll, main = fold ? rows.filter(r => r.fresh) : rows, old = fold ? rows.filter(r => !r.fresh) : [];
+    if (old.length && !main.length) list.appendChild(el("div", "empty", "Aucune offre de moins de 2 h pour l'instant. Les vraies affaires partent vite, surtout la journée et le soir."));
+    for (const r of main.slice(0, shown)) list.appendChild(mk(r));
+    if (old.length) list.appendChild(oldToggle(old.length));
+    if (OLD_OPEN) for (const r of old.slice(0, Math.max(0, shown - main.length))) list.appendChild(mk(r));
+    const total = main.length + (OLD_OPEN ? old.length : 0);
+    $("more").classList.toggle("hidden", total <= shown);
+    $("more").textContent = "Afficher plus (" + (total - shown) + ")";
   }
 
   function renderCount() {
     const rows = LISTS[S.tab] || [];
     let t = "";
     if (S.tab === "offres") {
-      const good = rows.filter(r => !r.weak).length;
+      const good = rows.filter(r => !r.weak).length, fresh = rows.filter(r => !r.weak && r.fresh).length;
       t = good + " offre" + (good > 1 ? "s" : "") + " rentable" + (good > 1 ? "s" : "") + " revendue" + (good > 1 ? "s" : "") + " en " + hz(S.horizon)
-        + (rows.length > good ? " · " + (rows.length - good) + " sans marge" : "");
+        + (good ? ", dont " + fresh + " de moins de 2 h" : "") + (rows.length > good ? " · " + (rows.length - good) + " sans marge" : "");
     } else if (S.tab === "tp") {
       t = rows.length + " offre(s) trade-protect rentable(s) après la marge de sécurité";
     } else if (PAT) {

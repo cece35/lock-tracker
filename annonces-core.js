@@ -76,6 +76,10 @@ function lambdaOf(it, b, hoursCovered) {
   const s = b && h > 0 ? (b.sales_7d || 0) : 0;
   return (xl * PRIOR_H / 24 + s) / ((PRIOR_H + h) / 24);
 }
+// Skin qui se vend trop rarement pour entrer dans la sélection d'achat : moins de 3 ventes en 30 jours (« v30 » du catalogue ;
+// catalogue d'avant le 26/12/2026 : rythme moyen × 30), sauf si le flux en a vu autant en 7 jours.
+const MIN_SALES_30 = 3;
+function rareSale(it, b) { return Math.max(it.v30 ?? (it.xl || 0) * 30, (b && b.sales_7d) || 0) < MIN_SALES_30; }
 // Prix typique des dernières ventes (brut) : « xs » de skins.json, sinon médiane des ventes du flux.
 function medianOf(it, b) {
   if (it && it.xs > 0) return it.xs;
@@ -1104,7 +1108,7 @@ function verifText(res, units, nowMs) {
 
 const API = {
   taxRate, net, floorCents, FS, TP, PRIOR_H, SIGMA_DEFAULT, SIGMA_MIN, STALE_MS, STALE_TITLE, catOf, itemType, famOf,
-  accept, lambdaOf, medianOf, capOf, rhoOf, fracBelow, nuOf, buildClock, hoursFor, salesWithin, probAtLeast,
+  accept, lambdaOf, MIN_SALES_30, rareSale, medianOf, capOf, rhoOf, fracBelow, nuOf, buildClock, hoursFor, salesWithin, probAtLeast,
   levelsOf, UFLOOR_MAX_AGE_MIN, ufloorOf, unknownBelow, minResale, bestLot, sigmaOf, DELAI, hasFloat, delaiItem, delaiVars,
   delaiRates, lamOfAct, actOfLam, delaiClock, lotChain, lotProb, lotLamFor, delaiLot, U_MAX, SP_CAP_SWITCH, spCapOf, gapUnknownOf, NEXT_UNK, nextAbove, nextMedian, mixHead,
   WEAR_RANGE, uOf, FPREM, floatGroup, floatPrem, medianArr, wQuantile, REF, refPrice, usualCap, capFor, setLearned, TP_MARGIN, TP_NOW, DOUBT, DOUBT_NF,
